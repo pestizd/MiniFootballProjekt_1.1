@@ -34,7 +34,9 @@ struct MatchSetupView: View {
                     kitsShortcut
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 110)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
         }
@@ -48,8 +50,10 @@ struct MatchSetupView: View {
                     .font(.title3.weight(.heavy))
             }
             .buttonStyle(.liquid(tint: settings.setup.mode.gradient[1], prominent: true))
+            .accessibilityHint(settings.setup.summary)
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
+            .frame(maxWidth: 640)
         }
     }
 
@@ -168,6 +172,7 @@ struct ModeCard: View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: mode.symbol)
+                    .accessibilityHidden(true)
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 54, height: 54)
@@ -195,6 +200,8 @@ struct ModeCard: View {
         .buttonStyle(.plain)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous),
                      tint: isSelected ? mode.gradient[0].opacity(0.35) : nil, interactive: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .scaleEffect(isSelected ? 1.0 : 0.98)
     }
 }

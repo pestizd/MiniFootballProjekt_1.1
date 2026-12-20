@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(StatsStore.self) private var stats
     @Environment(GameRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHowTo = false
     @State private var appeared = false
 
@@ -20,15 +21,21 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
                 .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 24)
+                .offset(y: appeared || reduceMotion ? 0 : 24)
             }
             .scrollIndicators(.hidden)
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showHowTo) { HowToPlayView() }
         .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8)) { appeared = true }
+            if !appeared {
+                withAnimation(reduceMotion ? Animation.easeOut(duration: 0.2) : .spring(response: 0.7, dampingFraction: 0.8)) {
+                    appeared = true
+                }
+            }
             if !settings.hasSeenOnboarding {
                 showHowTo = true
                 settings.hasSeenOnboarding = true
@@ -44,14 +51,19 @@ struct HomeView: View {
                 Text("MINI")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .tracking(8)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Color.primary.opacity(0.75))
                 Text("Football")
                     .font(.system(size: 46, weight: .black, design: .rounded))
                     .foregroundStyle(
-                        LinearGradient(colors: [.white, .white.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [.primary, .primary.opacity(0.75)], startPoint: .top, endPoint: .bottom)
                     )
-                    .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Mini Football")
+            .accessibilityAddTraits(.isHeader)
             Spacer()
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
@@ -64,7 +76,6 @@ struct HomeView: View {
                 }
             }
         }
-        .foregroundStyle(.white)
         .padding(.top, 12)
     }
 
@@ -76,6 +87,7 @@ struct HomeView: View {
                 MatchPreview(theme: settings.theme, home: settings.homeTeam, away: settings.awayTeam, ball: settings.ballStyle)
                     .frame(width: 120)
                     .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 12) {
                     SectionLabel(title: "Next match", symbol: "sparkles")
@@ -124,6 +136,7 @@ struct HomeView: View {
                 } label: {
                     Label("Kick Off", systemImage: "play.fill")
                         .font(.title3.weight(.heavy))
+                        .accessibilityHint(settings.setup.summary)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.liquid(tint: settings.theme.palette.accent.color, prominent: true))
@@ -188,6 +201,8 @@ struct MenuTile: View {
                     Text(title)
                         .font(.headline)
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -242,6 +257,7 @@ struct HowToPlayView: View {
                                     .font(.title2.weight(.semibold))
                                     .foregroundStyle(.tint)
                                     .frame(width: 36)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(step.title).font(.headline)
                                     Text(step.text).font(.subheadline).foregroundStyle(.secondary)
@@ -251,6 +267,8 @@ struct HowToPlayView: View {
                     }
                 }
                 .padding(20)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
             }
             .navigationTitle("How to Play")
             .toolbar {

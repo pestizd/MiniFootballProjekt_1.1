@@ -10,20 +10,35 @@ struct GameView: View {
 
     init(controller: MatchController) {
         self.controller = controller
+        // Note: SwiftUI may call this init more than once; only the first
+        // scene is kept by @State, so don't touch the scene here.
         _scene = State(initialValue: GameScene(controller: controller))
+        _insets = State(initialValue: WindowInsets.current)
     }
 
-    @State private var insets = EdgeInsets()
+    /// Safe-area insets shared by the HUD and the scene so their pitch layouts match.
+    @State private var insets: EdgeInsets
 
     var body: some View {
         ZStack {
-            GeometryReader { geo in
-                ZStack {
-                    SpriteView(scene: scene, preferredFramesPerSecond: 120, options: [.ignoresSiblingOrder])
-                    MatchHUD(controller: controller, safeInsets: insets, fullSize: geo.size)
+            // The outer reader respects the safe area so it can report the live
+            // insets (rotation, iPad window resizing, status bar changes); the
+            // inner one covers the whole screen.
+            GeometryReader { outer in
+                GeometryReader { geo in
+                    ZStack {
+                        // Stop rendering behind the pause menu; keep running once the
+                        // match is finished so the final-whistle confetti plays out.
+                        SpriteView(scene: scene, isPaused: controller.isPaused && !controller.isFinished,
+                                   preferredFramesPerSecond: 120, options: [.ignoresSiblingOrder])
+                            .accessibilityLabel("Pitch")
+                        MatchHUD(controller: controller, safeInsets: insets, fullSize: geo.size)
+                    }
                 }
+                .ignoresSafeArea()
+                .onAppear { updateInsets(outer.safeAreaInsets) }
+                .onChange(of: outer.safeAreaInsets) { _, newValue in updateInsets(newValue) }
             }
-            .ignoresSafeArea()
 
             if controller.isPaused && !controller.isFinished {
                 PauseOverlay(controller: controller) { router.endMatch() }
@@ -38,15 +53,22 @@ struct GameView: View {
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: controller.isPaused)
         .animation(.spring(response: 0.5, dampingFraction: 0.8), value: controller.isFinished)
+        // The pitch is always dark-framed: keep glass and text tuned for it.
+        .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onAppear {
-            insets = WindowInsets.current
-            scene.safeInsets = UIEdgeInsets(insets)
-        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active && !controller.isFinished { controller.isPaused = true }
         }
+    }
+
+    private func updateInsets(_ reported: EdgeInsets) {
+        // SwiftUI can report all-zero insets on the very first pass; the
+        // window's own insets are the better guess until real values arrive.
+        let resolved = reported == EdgeInsets() ? WindowInsets.current : reported
+        if resolved != insets { insets = resolved }
+        let ui = UIEdgeInsets(resolved)
+        if scene.safeInsets != ui { scene.safeInsets = ui }
     }
 }
 
@@ -71,6 +93,14 @@ extension UIEdgeInsets {
 
 // MARK: - HUD
 
+/// Mirror of `GameScene.layoutIfNeeded()`'s pitch margins (Game/GameScene.swift).
+/// Keep these in sync with the scene: the HUD centres itself on the halfway line.
+enum PitchLayout {
+    static let sideMargin: CGFloat = 14
+    static func topMargin(safeTop: CGFloat) -> CGFloat { max(safeTop, 10) + 30 }
+    static func bottomMargin(safeBottom: CGFloat) -> CGFloat { max(safeBottom, 10) + 30 }
+}
+
 /// Scoreboard, clock, countdown and goal banners drawn over the pitch.
 /// Positions mirror `GameScene`'s pitch layout so the HUD sits on the halfway line.
 struct MatchHUD: View {
@@ -78,8 +108,8 @@ struct MatchHUD: View {
     let safeInsets: EdgeInsets
     let fullSize: CGSize
 
-    private var fieldTop: CGFloat { max(safeInsets.top, 10) + 30 }
-    private var fieldBottom: CGFloat { fullSize.height - (max(safeInsets.bottom, 10) + 30) }
+    private var fieldTop: CGFloat { PitchLayout.topMargin(safeTop: safeInsets.top) }
+    private var fieldBottom: CGFloat { fullSize.height - PitchLayout.bottomMargin(safeBottom: safeInsets.bottom) }
     private var midY: CGFloat { (fieldTop + fieldBottom) / 2 }
     private var isTwoPlayer: Bool { !controller.isVersusCPU }
 
@@ -93,11 +123,13 @@ struct MatchHUD: View {
                 Image(systemName: "pause.fill")
             }
             .buttonStyle(.glassIcon(size: 44))
-            .position(x: 40, y: midY)
+            .accessibilityLabel("Pause")
+            .position(x: PitchLayout.sideMargin + 26, y: midY)
             .opacity(controller.isFinished ? 0 : 1)
+            .disabled(controller.isFinished)
 
             scoreboard
-                .position(x: fullSize.width - 44, y: midY)
+                .position(x: fullSize.width - PitchLayout.sideMargin - 30, y: midY)
                 .allowsHitTesting(false)
 
             if let seconds = controller.clockSeconds {
@@ -116,6 +148,10 @@ struct MatchHUD: View {
                 .allowsHitTesting(false)
         }
         .frame(width: fullSize.width, height: fullSize.height)
+        // Model changes come from the game loop, outside `withAnimation`, so
+        // the countdown and banner transitions need explicit animations.
+        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: controller.countdown)
+        .animation(.spring(response: 0.4, dampingFraction: 0.75), value: controller.banner)
         .foregroundStyle(.white)
     }
 
@@ -129,6 +165,9 @@ struct MatchHUD: View {
         .padding(.vertical, 12)
         .frame(width: 58)
         .liquidGlass(in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Score")
+        .accessibilityValue("\(controller.displayName(.bottom)) \(controller.homeScore), \(controller.displayName(.top)) \(controller.awayScore)")
     }
 
     private func scoreText(_ value: Int, team: TeamStyle) -> some View {
@@ -159,7 +198,7 @@ struct MatchHUD: View {
         .padding(.vertical, 8)
         .liquidGlass(tint: urgent ? Color.red.opacity(0.6) : (controller.isGoldenGoal ? Color.yellow.opacity(0.5) : nil))
         .scaleEffect(urgent ? 1.1 : 1)
-        .animation(.spring, value: seconds)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: seconds)
         .opacity(controller.countdown == nil ? 1 : 0)
     }
 
@@ -266,9 +305,14 @@ struct PauseOverlay: View {
                         Toggle(isOn: $settings.soundOn) { Image(systemName: settings.soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill") }
                             .toggleStyle(.button)
                             .buttonStyle(.liquid(compact: true))
-                        Toggle(isOn: $settings.hapticsOn) { Image(systemName: "iphone.radiowaves.left.and.right") }
-                            .toggleStyle(.button)
-                            .buttonStyle(.liquid(compact: true))
+                            .accessibilityLabel("Sound effects")
+                        Toggle(isOn: $settings.hapticsOn) {
+                            Image(systemName: "iphone.radiowaves.left.and.right")
+                                .opacity(settings.hapticsOn ? 1 : 0.4)
+                        }
+                        .toggleStyle(.button)
+                        .buttonStyle(.liquid(compact: true))
+                        .accessibilityLabel("Haptics")
                     }
 
                     VStack(spacing: 10) {

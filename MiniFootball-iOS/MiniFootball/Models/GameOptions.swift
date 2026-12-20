@@ -76,8 +76,8 @@ enum Difficulty: String, CaseIterable, Codable, Identifiable {
     var aiProfile: AIProfile {
         switch self {
         case .easy: AIProfile(maxSpeed: 0.75, reactionTime: 0.30, aimError: 1.4, lookAhead: 0.0, aggression: 0.1)
-        case .medium: AIProfile(maxSpeed: 1.15, reactionTime: 0.18, aimError: 0.9, lookAhead: 0.08, aggression: 0.35)
-        case .hard: AIProfile(maxSpeed: 1.6, reactionTime: 0.09, aimError: 0.5, lookAhead: 0.14, aggression: 0.6)
+        case .medium: AIProfile(maxSpeed: 1.4, reactionTime: 0.13, aimError: 0.7, lookAhead: 0.1, aggression: 0.45)
+        case .hard: AIProfile(maxSpeed: 1.75, reactionTime: 0.075, aimError: 0.45, lookAhead: 0.15, aggression: 0.62)
         case .pro: AIProfile(maxSpeed: 2.3, reactionTime: 0.035, aimError: 0.2, lookAhead: 0.2, aggression: 0.9)
         }
     }
@@ -137,6 +137,35 @@ struct MatchSetup: Codable, Equatable {
         }
         parts.append(opponent == .cpu ? difficulty.title + " CPU" : "2 Players")
         return parts.joined(separator: " · ")
+    }
+}
+
+extension MatchSetup {
+    private enum CodingKeys: String, CodingKey {
+        case mode, opponent, difficulty, goalsToWin, blitzMinutes, ballSpeed
+    }
+
+    /// Tolerant decoding: a missing key or an unknown value (e.g. a mode added
+    /// in a later version) falls back to the default instead of failing.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let v = try? c.decodeIfPresent(GameMode.self, forKey: .mode) { mode = v }
+        if let v = try? c.decodeIfPresent(Opponent.self, forKey: .opponent) { opponent = v }
+        if let v = try? c.decodeIfPresent(Difficulty.self, forKey: .difficulty) { difficulty = v }
+        if let v = try? c.decodeIfPresent(Int.self, forKey: .goalsToWin), Self.goalOptions.contains(v) { goalsToWin = v }
+        if let v = try? c.decodeIfPresent(Int.self, forKey: .blitzMinutes), Self.minuteOptions.contains(v) { blitzMinutes = v }
+        if let v = try? c.decodeIfPresent(BallSpeed.self, forKey: .ballSpeed) { ballSpeed = v }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(opponent, forKey: .opponent)
+        try c.encode(difficulty, forKey: .difficulty)
+        try c.encode(goalsToWin, forKey: .goalsToWin)
+        try c.encode(blitzMinutes, forKey: .blitzMinutes)
+        try c.encode(ballSpeed, forKey: .ballSpeed)
     }
 }
 

@@ -39,7 +39,10 @@ final class GameRouter {
 
     func startMatch(settings: AppSettings, stats: StatsStore) {
         let setup = settings.setup
-        let controller = MatchController(setup: setup, home: settings.homeTeam, away: settings.awayTeam,
+        guard match == nil else { return }
+        let home = settings.homeTeam.withValidName(fallback: "Home")
+        let away = settings.awayTeam.withValidName(fallback: "Away")
+        let controller = MatchController(setup: setup, home: home, away: away,
                                          theme: settings.theme, ballStyle: settings.ballStyle, trailsOn: settings.trailsOn)
         controller.onFinished = { [weak stats] home, away, homeWon in
             stats?.log(setup: setup, homeScore: home, awayScore: away, homeWon: homeWon)
@@ -73,5 +76,7 @@ struct RootView: View {
         .fullScreenCover(item: $router.match) { controller in
             GameView(controller: controller)
         }
+        // Keep the hand-tuned layouts intact at the very largest text sizes.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }

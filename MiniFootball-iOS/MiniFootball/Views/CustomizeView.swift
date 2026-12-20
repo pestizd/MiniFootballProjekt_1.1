@@ -31,9 +31,11 @@ struct CustomizeView: View {
                     }
                     switch tab {
                     case .teams:
-                        TeamEditor(title: "Player 1 · Bottom", team: $settings.homeTeam, accent: settings.theme.palette.accent.color)
+                        TeamEditor(title: "Player 1 · Bottom", team: $settings.homeTeam,
+                                   accent: settings.theme.palette.accent.color, fallbackName: TeamStyle.defaultHome.name)
                         TeamEditor(title: settings.setup.opponent == .cpu ? "CPU · Top" : "Player 2 · Top",
-                                   team: $settings.awayTeam, accent: settings.theme.palette.accent.color)
+                                   team: $settings.awayTeam, accent: settings.theme.palette.accent.color,
+                                   fallbackName: TeamStyle.defaultAway.name)
                     case .pitch:
                         ThemeGrid(selection: $settings.theme)
                     case .ball:
@@ -42,6 +44,8 @@ struct CustomizeView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
                 .animation(.snappy, value: tab)
             }
             .scrollIndicators(.hidden)
@@ -76,13 +80,14 @@ struct TeamEditor: View {
     let title: String
     @Binding var team: TeamStyle
     let accent: Color
+    var fallbackName = "My Team"
 
     var body: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 14) {
                     PaddleView(team: team, size: 64)
-                        .animation(.spring, value: team)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: team)
                     VStack(alignment: .leading, spacing: 6) {
                         SectionLabel(title: title)
                         TextField("Team name", text: $team.name)
@@ -91,10 +96,15 @@ struct TeamEditor: View {
                             .submitLabel(.done)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
+                            .autocorrectionDisabled()
                             .liquidGlass(in: Capsule())
                             .onChange(of: team.name) { _, newValue in
-                                if newValue.count > 18 { team.name = String(newValue.prefix(18)) }
+                                if newValue.count > TeamStyle.maxNameLength {
+                                    team.name = String(newValue.prefix(TeamStyle.maxNameLength))
+                                }
                             }
+                            .onSubmit(restoreNameIfEmpty)
+                            .accessibilityLabel("\(title) team name")
                     }
                 }
 
@@ -103,7 +113,7 @@ struct TeamEditor: View {
                     HStack(spacing: 12) {
                         ForEach(TeamStyle.presets, id: \.name) { preset in
                             Button {
-                                withAnimation(.spring) { team = preset }
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { team = preset }
                                 Haptics.shared.tick()
                             } label: {
                                 VStack(spacing: 6) {
@@ -121,6 +131,8 @@ struct TeamEditor: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(preset.name)
+                            .accessibilityAddTraits(preset == team ? .isSelected : [])
                         }
                     }
                     .padding(.vertical, 2)
@@ -135,7 +147,7 @@ struct TeamEditor: View {
                     ForEach(KitPattern.allCases) { pattern in
                         let selected = team.pattern == pattern
                         Button {
-                            withAnimation(.spring) { team.pattern = pattern }
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { team.pattern = pattern }
                             Haptics.shared.tick()
                         } label: {
                             HStack(spacing: 6) {
@@ -149,10 +161,18 @@ struct TeamEditor: View {
                         }
                         .buttonStyle(.plain)
                         .liquidGlass(tint: selected ? accent : nil, interactive: true)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
         }
+        .onDisappear(perform: restoreNameIfEmpty)
+    }
+
+    /// A blank name would leave the scoreboard and menus empty.
+    private func restoreNameIfEmpty() {
+        let valid = team.withValidName(fallback: fallbackName)
+        if valid.name != team.name { team.name = valid.name }
     }
 }
 
@@ -164,10 +184,10 @@ struct ColorRow: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(title: title, symbol: "paintbrush.fill")
             ScrollView(.horizontal) {
-                HStack(spacing: 10) {
+                HStack(spacing: 2) {
                     ForEach(TeamStyle.swatches, id: \.self) { swatch in
                         Button {
-                            withAnimation(.spring) { color = swatch }
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { color = swatch }
                             Haptics.shared.tick()
                         } label: {
                             Circle()
@@ -182,13 +202,18 @@ struct ColorRow: View {
                                     }
                                 }
                                 .shadow(color: swatch.color.opacity(0.5), radius: 4, y: 2)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Swatch \((TeamStyle.swatches.firstIndex(of: swatch) ?? 0) + 1)")
+                        .accessibilityAddTraits(isClose(swatch, color) ? .isSelected : [])
                     }
                     ColorPicker("Custom", selection: Binding(get: { color.color }, set: { color = RGBA($0) }),
                                 supportsOpacity: false)
                         .labelsHidden()
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel("Custom \(title.lowercased())")
                 }
                 .padding(.vertical, 4)
                 .padding(.horizontal, 2)
@@ -212,7 +237,7 @@ struct ThemeGrid: View {
             ForEach(PitchTheme.allCases) { theme in
                 let selected = selection == theme
                 Button {
-                    withAnimation(.spring) { selection = theme }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { selection = theme }
                     Haptics.shared.tick()
                 } label: {
                     VStack(spacing: 10) {
@@ -238,6 +263,7 @@ struct ThemeGrid: View {
                 .buttonStyle(.plain)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
                              tint: selected ? theme.palette.accent.color.opacity(0.3) : nil, interactive: true)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }
@@ -254,7 +280,7 @@ struct BallGrid: View {
             ForEach(BallStyle.allCases) { style in
                 let selected = selection == style
                 Button {
-                    withAnimation(.spring) { selection = style }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { selection = style }
                     Haptics.shared.tick()
                 } label: {
                     VStack(spacing: 10) {
@@ -277,6 +303,8 @@ struct BallGrid: View {
                 .buttonStyle(.plain)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
                              tint: selected ? theme.palette.accent.color.opacity(0.35) : nil, interactive: true)
+                .accessibilityLabel(style.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }

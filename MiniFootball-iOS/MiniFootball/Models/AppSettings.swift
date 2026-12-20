@@ -16,6 +16,24 @@ final class AppSettings {
         var trailsOn = true
         var appearance = AppAppearance.dark
         var hasSeenOnboarding = false
+
+        init() {}
+
+        /// Every field is optional on disk, so adding or removing a setting in
+        /// a later version keeps the rest of the user's preferences.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try? c.decodeIfPresent(MatchSetup.self, forKey: .setup) { setup = v }
+            if let v = try? c.decodeIfPresent(TeamStyle.self, forKey: .homeTeam) { homeTeam = v }
+            if let v = try? c.decodeIfPresent(TeamStyle.self, forKey: .awayTeam) { awayTeam = v }
+            if let v = try? c.decodeIfPresent(PitchTheme.self, forKey: .theme) { theme = v }
+            if let v = try? c.decodeIfPresent(BallStyle.self, forKey: .ballStyle) { ballStyle = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .soundOn) { soundOn = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .hapticsOn) { hapticsOn = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .trailsOn) { trailsOn = v }
+            if let v = try? c.decodeIfPresent(AppAppearance.self, forKey: .appearance) { appearance = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) { hasSeenOnboarding = v }
+        }
     }
 
     private static let key = "minifootball.settings.v1"
@@ -46,8 +64,8 @@ final class AppSettings {
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         isLoading = true
         setup = stored.setup
-        homeTeam = stored.homeTeam
-        awayTeam = stored.awayTeam
+        homeTeam = stored.homeTeam.withValidName(fallback: TeamStyle.defaultHome.name)
+        awayTeam = stored.awayTeam.withValidName(fallback: TeamStyle.defaultAway.name)
         theme = stored.theme
         ballStyle = stored.ballStyle
         soundOn = stored.soundOn
@@ -60,9 +78,17 @@ final class AppSettings {
 
     private func save() {
         guard !isLoading else { return }
-        let stored = Stored(setup: setup, homeTeam: homeTeam, awayTeam: awayTeam, theme: theme,
-                            ballStyle: ballStyle, soundOn: soundOn, hapticsOn: hapticsOn,
-                            trailsOn: trailsOn, appearance: appearance, hasSeenOnboarding: hasSeenOnboarding)
+        var stored = Stored()
+        stored.setup = setup
+        stored.homeTeam = homeTeam
+        stored.awayTeam = awayTeam
+        stored.theme = theme
+        stored.ballStyle = ballStyle
+        stored.soundOn = soundOn
+        stored.hapticsOn = hapticsOn
+        stored.trailsOn = trailsOn
+        stored.appearance = appearance
+        stored.hasSeenOnboarding = hasSeenOnboarding
         if let data = try? JSONEncoder().encode(stored) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -96,6 +122,22 @@ final class StatsStore {
         var bestStreak = 0
         var localMatches = 0
         var biggestWinMargin = 0
+
+        init() {}
+
+        /// Tolerant decoding: new counters added later default to zero
+        /// instead of wiping the player's career record.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            byMode = (try? c.decodeIfPresent([String: Record].self, forKey: .byMode)) ?? [:]
+            byDifficulty = (try? c.decodeIfPresent([String: Record].self, forKey: .byDifficulty)) ?? [:]
+            goalsFor = (try? c.decodeIfPresent(Int.self, forKey: .goalsFor)) ?? 0
+            goalsAgainst = (try? c.decodeIfPresent(Int.self, forKey: .goalsAgainst)) ?? 0
+            currentStreak = (try? c.decodeIfPresent(Int.self, forKey: .currentStreak)) ?? 0
+            bestStreak = (try? c.decodeIfPresent(Int.self, forKey: .bestStreak)) ?? 0
+            localMatches = (try? c.decodeIfPresent(Int.self, forKey: .localMatches)) ?? 0
+            biggestWinMargin = (try? c.decodeIfPresent(Int.self, forKey: .biggestWinMargin)) ?? 0
+        }
     }
 
     private static let key = "minifootball.stats.v1"
@@ -151,5 +193,22 @@ final class StatsStore {
         if let data = try? JSONEncoder().encode(stored) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
+    }
+}
+
+extension StatsStore.Record {
+    private enum CodingKeys: String, CodingKey { case wins, losses }
+
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wins = (try? c.decodeIfPresent(Int.self, forKey: .wins)) ?? 0
+        losses = (try? c.decodeIfPresent(Int.self, forKey: .losses)) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(wins, forKey: .wins)
+        try c.encode(losses, forKey: .losses)
     }
 }
