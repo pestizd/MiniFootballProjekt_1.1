@@ -1,0 +1,283 @@
+import SwiftUI
+
+struct CustomizeView: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case teams, pitch, ball
+        var id: String { rawValue }
+        var title: String { rawValue.capitalized }
+        var symbol: String {
+            switch self {
+            case .teams: "tshirt.fill"
+            case .pitch: "sportscourt.fill"
+            case .ball: "soccerball"
+            }
+        }
+    }
+
+    @Environment(AppSettings.self) private var settings
+    @State private var tab: Tab = .teams
+
+    var body: some View {
+        @Bindable var settings = settings
+        ZStack {
+            AmbientBackground(colors: settings.theme.palette.ambient.map(\.color))
+                .animation(.easeInOut(duration: 0.8), value: settings.theme)
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    preview
+                    GlassChipPicker(items: Tab.allCases, selection: $tab, tint: settings.theme.palette.accent.color) { tab in
+                        Label(tab.title, systemImage: tab.symbol)
+                    }
+                    switch tab {
+                    case .teams:
+                        TeamEditor(title: "Player 1 · Bottom", team: $settings.homeTeam, accent: settings.theme.palette.accent.color)
+                        TeamEditor(title: settings.setup.opponent == .cpu ? "CPU · Top" : "Player 2 · Top",
+                                   team: $settings.awayTeam, accent: settings.theme.palette.accent.color)
+                    case .pitch:
+                        ThemeGrid(selection: $settings.theme)
+                    case .ball:
+                        BallGrid(selection: $settings.ballStyle, theme: settings.theme)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 30)
+                .animation(.snappy, value: tab)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .navigationTitle("Customize")
+    }
+
+    private var preview: some View {
+        HStack(spacing: 18) {
+            MatchPreview(theme: settings.theme, home: settings.homeTeam, away: settings.awayTeam, ball: settings.ballStyle)
+                .frame(height: 190)
+                .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel(title: "Preview", symbol: "eye.fill")
+                Label(settings.theme.title, systemImage: settings.theme.symbol)
+                Label(settings.ballStyle.title, systemImage: "circle.fill")
+                Label(settings.homeTeam.name, systemImage: "1.circle.fill")
+                Label(settings.awayTeam.name, systemImage: "2.circle.fill")
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+}
+
+// MARK: - Team editor
+
+struct TeamEditor: View {
+    let title: String
+    @Binding var team: TeamStyle
+    let accent: Color
+
+    var body: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 14) {
+                    PaddleView(team: team, size: 64)
+                        .animation(.spring, value: team)
+                    VStack(alignment: .leading, spacing: 6) {
+                        SectionLabel(title: title)
+                        TextField("Team name", text: $team.name)
+                            .font(.title3.weight(.bold))
+                            .textInputAutocapitalization(.words)
+                            .submitLabel(.done)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .liquidGlass(in: Capsule())
+                            .onChange(of: team.name) { _, newValue in
+                                if newValue.count > 18 { team.name = String(newValue.prefix(18)) }
+                            }
+                    }
+                }
+
+                SectionLabel(title: "Presets", symbol: "sparkles")
+                ScrollView(.horizontal) {
+                    HStack(spacing: 12) {
+                        ForEach(TeamStyle.presets, id: \.name) { preset in
+                            Button {
+                                withAnimation(.spring) { team = preset }
+                                Haptics.shared.tick()
+                            } label: {
+                                VStack(spacing: 6) {
+                                    PaddleView(team: preset, size: 46)
+                                    Text(preset.name)
+                                        .font(.caption2.weight(.semibold))
+                                        .lineLimit(1)
+                                        .frame(width: 70)
+                                }
+                                .padding(8)
+                                .background {
+                                    if preset == team {
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(accent, lineWidth: 2)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+
+                ColorRow(title: "Main colour", color: $team.primary)
+                ColorRow(title: "Second colour", color: $team.secondary)
+
+                SectionLabel(title: "Pattern", symbol: "square.split.diagonal.2x2.fill")
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                    ForEach(KitPattern.allCases) { pattern in
+                        let selected = team.pattern == pattern
+                        Button {
+                            withAnimation(.spring) { team.pattern = pattern }
+                            Haptics.shared.tick()
+                        } label: {
+                            HStack(spacing: 6) {
+                                PaddleView(team: TeamStyle(name: "", primary: team.primary, secondary: team.secondary, pattern: pattern), size: 24)
+                                Text(pattern.title).font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .liquidGlass(tint: selected ? accent : nil, interactive: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ColorRow: View {
+    let title: String
+    @Binding var color: RGBA
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(title: title, symbol: "paintbrush.fill")
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    ForEach(TeamStyle.swatches, id: \.self) { swatch in
+                        Button {
+                            withAnimation(.spring) { color = swatch }
+                            Haptics.shared.tick()
+                        } label: {
+                            Circle()
+                                .fill(swatch.color)
+                                .frame(width: 32, height: 32)
+                                .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1))
+                                .overlay {
+                                    if isClose(swatch, color) {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.weight(.black))
+                                            .foregroundStyle(swatch.isLight ? Color.black : Color.white)
+                                    }
+                                }
+                                .shadow(color: swatch.color.opacity(0.5), radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ColorPicker("Custom", selection: Binding(get: { color.color }, set: { color = RGBA($0) }),
+                                supportsOpacity: false)
+                        .labelsHidden()
+                        .frame(width: 32, height: 32)
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func isClose(_ a: RGBA, _ b: RGBA) -> Bool {
+        abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) < 0.02
+    }
+}
+
+// MARK: - Pitch themes
+
+struct ThemeGrid: View {
+    @Binding var selection: PitchTheme
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            ForEach(PitchTheme.allCases) { theme in
+                let selected = selection == theme
+                Button {
+                    withAnimation(.spring) { selection = theme }
+                    Haptics.shared.tick()
+                } label: {
+                    VStack(spacing: 10) {
+                        Image(uiImage: PreviewImages.pitch(theme, size: CGSize(width: 150, height: 220)))
+                            .resizable()
+                            .aspectRatio(150 / 220, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(selected ? theme.palette.accent.color : .clear, lineWidth: 3)
+                            }
+                            .shadow(color: selected ? theme.palette.accent.color.opacity(0.6) : .black.opacity(0.2), radius: 10)
+                        HStack(spacing: 6) {
+                            Image(systemName: theme.symbol)
+                            Text(theme.title).lineLimit(1)
+                            if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.palette.accent.color) }
+                        }
+                        .font(.subheadline.weight(.bold))
+                    }
+                    .padding(12)
+                    .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
+                             tint: selected ? theme.palette.accent.color.opacity(0.3) : nil, interactive: true)
+            }
+        }
+    }
+}
+
+// MARK: - Balls
+
+struct BallGrid: View {
+    @Binding var selection: BallStyle
+    let theme: PitchTheme
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
+            ForEach(BallStyle.allCases) { style in
+                let selected = selection == style
+                Button {
+                    withAnimation(.spring) { selection = style }
+                    Haptics.shared.tick()
+                } label: {
+                    VStack(spacing: 10) {
+                        ZStack {
+                            Circle()
+                                .fill(theme.palette.stripeA.color)
+                                .frame(width: 74, height: 74)
+                                .overlay(Circle().stroke(theme.palette.line.color.opacity(0.6), lineWidth: 2))
+                            BallView(style: style, accent: theme.palette.accent, size: 40, spinning: selected)
+                                .id(selected)
+                        }
+                        Text(style.title)
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
+                             tint: selected ? theme.palette.accent.color.opacity(0.35) : nil, interactive: true)
+            }
+        }
+    }
+}

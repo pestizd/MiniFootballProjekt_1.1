@@ -1,0 +1,155 @@
+import SwiftUI
+import Observation
+
+/// User preferences, saved to UserDefaults as JSON whenever they change.
+@MainActor
+@Observable
+final class AppSettings {
+    private struct Stored: Codable {
+        var setup = MatchSetup()
+        var homeTeam = TeamStyle.defaultHome
+        var awayTeam = TeamStyle.defaultAway
+        var theme = PitchTheme.stadium
+        var ballStyle = BallStyle.classic
+        var soundOn = true
+        var hapticsOn = true
+        var trailsOn = true
+        var appearance = AppAppearance.dark
+        var hasSeenOnboarding = false
+    }
+
+    private static let key = "minifootball.settings.v1"
+    @ObservationIgnored private var isLoading = false
+
+    var setup = MatchSetup() { didSet { save() } }
+    var homeTeam = TeamStyle.defaultHome { didSet { save() } }
+    var awayTeam = TeamStyle.defaultAway { didSet { save() } }
+    var theme = PitchTheme.stadium { didSet { save() } }
+    var ballStyle = BallStyle.classic { didSet { save() } }
+    var soundOn = true { didSet { save() } }
+    var hapticsOn = true { didSet { save() } }
+    var trailsOn = true { didSet { save() } }
+    var appearance = AppAppearance.dark { didSet { save() } }
+    var hasSeenOnboarding = false { didSet { save() } }
+
+    init() {
+        load()
+    }
+
+    /// Name shown for the top side: the CPU or the second player's team.
+    var awayDisplayName: String {
+        setup.opponent == .cpu ? "CPU · \(awayTeam.name)" : awayTeam.name
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: Self.key),
+              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        isLoading = true
+        setup = stored.setup
+        homeTeam = stored.homeTeam
+        awayTeam = stored.awayTeam
+        theme = stored.theme
+        ballStyle = stored.ballStyle
+        soundOn = stored.soundOn
+        hapticsOn = stored.hapticsOn
+        trailsOn = stored.trailsOn
+        appearance = stored.appearance
+        hasSeenOnboarding = stored.hasSeenOnboarding
+        isLoading = false
+    }
+
+    private func save() {
+        guard !isLoading else { return }
+        let stored = Stored(setup: setup, homeTeam: homeTeam, awayTeam: awayTeam, theme: theme,
+                            ballStyle: ballStyle, soundOn: soundOn, hapticsOn: hapticsOn,
+                            trailsOn: trailsOn, appearance: appearance, hasSeenOnboarding: hasSeenOnboarding)
+        if let data = try? JSONEncoder().encode(stored) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+
+    func resetCustomization() {
+        homeTeam = .defaultHome
+        awayTeam = .defaultAway
+        theme = .stadium
+        ballStyle = .classic
+    }
+}
+
+/// Career stats for matches against the CPU plus local match totals.
+@MainActor
+@Observable
+final class StatsStore {
+    struct Record: Codable, Equatable {
+        var wins = 0
+        var losses = 0
+        var played: Int { wins + losses }
+        var winRate: Double { played == 0 ? 0 : Double(wins) / Double(played) }
+    }
+
+    private struct Stored: Codable {
+        var byMode: [String: Record] = [:]
+        var byDifficulty: [String: Record] = [:]
+        var goalsFor = 0
+        var goalsAgainst = 0
+        var currentStreak = 0
+        var bestStreak = 0
+        var localMatches = 0
+        var biggestWinMargin = 0
+    }
+
+    private static let key = "minifootball.stats.v1"
+    private var stored = Stored() { didSet { save() } }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let decoded = try? JSONDecoder().decode(Stored.self, from: data) {
+            stored = decoded
+        }
+    }
+
+    var total: Record {
+        stored.byMode.values.reduce(into: Record()) { $0.wins += $1.wins; $0.losses += $1.losses }
+    }
+    var goalsFor: Int { stored.goalsFor }
+    var goalsAgainst: Int { stored.goalsAgainst }
+    var currentStreak: Int { stored.currentStreak }
+    var bestStreak: Int { stored.bestStreak }
+    var localMatches: Int { stored.localMatches }
+    var biggestWinMargin: Int { stored.biggestWinMargin }
+
+    func record(for mode: GameMode) -> Record { stored.byMode[mode.rawValue] ?? Record() }
+    func record(for difficulty: Difficulty) -> Record { stored.byDifficulty[difficulty.rawValue] ?? Record() }
+
+    func log(setup: MatchSetup, homeScore: Int, awayScore: Int, homeWon: Bool) {
+        guard setup.opponent == .cpu else {
+            stored.localMatches += 1
+            return
+        }
+        var s = stored
+        var m = s.byMode[setup.mode.rawValue] ?? Record()
+        var d = s.byDifficulty[setup.difficulty.rawValue] ?? Record()
+        if homeWon {
+            m.wins += 1; d.wins += 1
+            s.currentStreak += 1
+            s.bestStreak = max(s.bestStreak, s.currentStreak)
+            s.biggestWinMargin = max(s.biggestWinMargin, homeScore - awayScore)
+        } else {
+            m.losses += 1; d.losses += 1
+            s.currentStreak = 0
+        }
+        s.byMode[setup.mode.rawValue] = m
+        s.byDifficulty[setup.difficulty.rawValue] = d
+        s.goalsFor += homeScore
+        s.goalsAgainst += awayScore
+        stored = s
+    }
+
+    func reset() { stored = Stored() }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(stored) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
