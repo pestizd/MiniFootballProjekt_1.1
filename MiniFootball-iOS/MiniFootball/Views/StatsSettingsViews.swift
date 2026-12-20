@@ -207,7 +207,7 @@ struct SettingsView: View {
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
                             SectionLabel(title: "About", symbol: "info.circle.fill")
-                            Text("Mini Football")
+                            Text("Air Football")
                                 .font(.headline)
                             Text("Reimagined for iOS from the original Unity game (2020). Two players, one phone, one ball — or three, in Chaos mode.")
                                 .font(.subheadline)
@@ -251,7 +251,7 @@ struct SettingsView: View {
                         .background(PremiumColors.gradient, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                         .shadow(color: PremiumColors.amber.opacity(0.5), radius: 8, y: 3)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(premium.isUnlocked ? "Premium unlocked" : "Mini Football Premium")
+                        Text(premium.isUnlocked ? "Premium unlocked" : "Air Football Premium")
                             .font(.headline)
                         Text(premium.isUnlocked
                              ? (premium.purchased ? "Thanks for your support!" : "Unlocked for testing (debug)")

@@ -7,6 +7,12 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<!-- The app uses no encryption, so App Store Connect skips the export-compliance question. -->
+	<!-- Launch screen colour matches the animated splash, so there is no flash. -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

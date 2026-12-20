@@ -8,17 +8,27 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHowTo = false
     @State private var appeared = false
+    @State private var kickOffOpen = false
 
     var body: some View {
         ZStack {
             AmbientBackground(colors: settings.theme.palette.ambient.map(\.color))
 
+            // Dims the backdrop while the kick-off choices are open; tap to close.
+            Color.black
+                .opacity(kickOffOpen ? 0.28 : 0)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .allowsHitTesting(kickOffOpen)
+                .onTapGesture { closeKickOff() }
+
             ScrollView {
                 VStack(spacing: 22) {
-                    header
-                    nextMatchCard
+                    header.recedes(kickOffOpen) { closeKickOff() }
+                    nextMatchCard.recedes(kickOffOpen) { closeKickOff() }
                     playButtons
-                    menuGrid
+                        .zIndex(1)
+                    menuGrid.recedes(kickOffOpen) { closeKickOff() }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
@@ -38,8 +48,12 @@ struct HomeView: View {
                 }
             }
             if !settings.hasSeenOnboarding {
-                showHowTo = true
                 settings.hasSeenOnboarding = true
+                // Wait for the splash screen to finish first.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2.6))
+                    showHowTo = true
+                }
             }
         }
     }
@@ -49,7 +63,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: -4) {
-                Text("MINI")
+                Text("AIR")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .tracking(8)
                     .foregroundStyle(Color.primary.opacity(0.75))
@@ -63,7 +77,7 @@ struct HomeView: View {
                     .lineLimit(1)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Mini Football")
+            .accessibilityLabel("Air Football")
             .accessibilityAddTraits(.isHeader)
             Spacer()
             GlassGroup(spacing: 10) {
@@ -75,9 +89,6 @@ struct HomeView: View {
                         .buttonStyle(.glassIcon(tint: PremiumColors.gold.opacity(0.25)))
                         .accessibilityLabel("Premium")
                     }
-                    Button { router.path.append(.stats) } label: { Image(systemName: "chart.bar.fill") }
-                        .buttonStyle(.glassIcon)
-                        .accessibilityLabel("Stats")
                     Button { router.path.append(.settings) } label: { Image(systemName: "gearshape.fill") }
                         .buttonStyle(.glassIcon)
                         .accessibilityLabel("Settings")
@@ -136,35 +147,18 @@ struct HomeView: View {
 
     // MARK: Play
 
-    private var playButtons: some View {
-        GlassGroup(spacing: 12) {
-            VStack(spacing: 12) {
-                Button {
-                    router.startMatch(settings: settings, stats: stats)
-                } label: {
-                    Label("Kick Off", systemImage: "play.fill")
-                        .font(.title3.weight(.heavy))
-                        .accessibilityHint(settings.setup.summary)
-                        .padding(.vertical, 4)
-                }
-                .buttonStyle(.liquid(tint: settings.theme.palette.accent.color, prominent: true))
-
-                HStack(spacing: 12) {
-                    quickOpponentButton(.cpu)
-                    quickOpponentButton(.local)
-                }
-            }
-        }
+    private func closeKickOff() {
+        withAnimation(KickOffButton.motion(reduceMotion)) { kickOffOpen = false }
     }
 
-    private func quickOpponentButton(_ opponent: Opponent) -> some View {
-        Button {
+    private var playButtons: some View {
+        KickOffButton(isOpen: $kickOffOpen, accent: settings.theme.palette.accent.color,
+                      teamColors: [settings.homeTeam.primary.color, settings.awayTeam.primary.color],
+                      cpuSubtitle: "\(settings.setup.difficulty.title) · \(settings.setup.mode.title)",
+                      localSubtitle: settings.setup.mode.title) { opponent in
             settings.setup.opponent = opponent
             router.startMatch(settings: settings, stats: stats)
-        } label: {
-            Label(opponent == .cpu ? "Quick vs CPU" : "Pass & Play", systemImage: opponent.symbol)
         }
-        .buttonStyle(.liquid(compact: false))
     }
 
     // MARK: Menu
@@ -226,9 +220,11 @@ struct MenuTile: View {
 }
 
 private struct TileButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 26
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .liquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: true)
+            .liquidGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: true)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.65), value: configuration.isPressed)
     }
@@ -287,5 +283,179 @@ struct HowToPlayView: View {
         }
         .presentationDetents([.large])
         .presentationBackground(.thinMaterial)
+    }
+}
+
+// MARK: - Kick off
+
+/// One big Liquid Glass "Kick Off" button. Tapping it morphs the glass apart
+/// into two choices: play the CPU or a friend on the same phone. Once a match
+/// starts it quietly closes again.
+struct KickOffButton: View {
+    let accent: Color
+    let teamColors: [Color]
+    let cpuSubtitle: String
+    let localSubtitle: String
+    let onStart: (Opponent) -> Void
+
+    @Binding var isOpen: Bool
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(isOpen: Binding<Bool>, accent: Color, teamColors: [Color], cpuSubtitle: String, localSubtitle: String,
+         onStart: @escaping (Opponent) -> Void) {
+        _isOpen = isOpen
+        self.accent = accent
+        self.teamColors = teamColors
+        self.cpuSubtitle = cpuSubtitle
+        self.localSubtitle = localSubtitle
+        self.onStart = onStart
+    }
+
+    /// One shared, critically damped spring: smooth, no wobble.
+    static func motion(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.25) : .spring(response: 0.5, dampingFraction: 0.86)
+    }
+
+    private var morph: Animation { Self.motion(reduceMotion) }
+    static let rowHeight: CGFloat = 82
+    static let rowGap: CGFloat = 16
+
+    private var secondColor: Color { teamColors.first ?? accent }
+
+    var body: some View {
+        // Blend distance well below the row gap, so the open rows stay apart.
+        GlassGroup(spacing: 4) {
+            VStack(spacing: Self.rowGap) {
+                if isOpen {
+                    choice(.cpu, title: "vs CPU", subtitle: cpuSubtitle, tint: accent)
+                        .glassUnion(id: "cpu", namespace: glass)
+                    choice(.local, title: "2 Players", subtitle: localSubtitle, tint: secondColor)
+                        .glassUnion(id: "local", namespace: glass)
+                } else {
+                    Button {
+                        Haptics.shared.tick()
+                        withAnimation(morph) { isOpen = true }
+                    } label: {
+                        Label("Kick Off", systemImage: "play.fill")
+                            .font(.title2.weight(.heavy))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 72)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(GlassPressStyle())
+                    .liquidGlass(in: Capsule(), tint: accent, interactive: true)
+                    .glassUnion(id: "cpu", namespace: glass)
+                    .accessibilityLabel("Kick off")
+                    .accessibilityHint("Choose to play the CPU or a friend")
+                }
+            }
+        }
+        .frame(height: isOpen ? Self.rowHeight * 2 + Self.rowGap : 72, alignment: .top)
+        // The choices lift towards the player while the rest of the screen recedes.
+        .scaleEffect(isOpen ? 1.04 : 1)
+        .shadow(color: .black.opacity(isOpen ? 0.35 : 0), radius: isOpen ? 24 : 0, y: isOpen ? 14 : 0)
+        .overlay(alignment: .topTrailing) {
+            if isOpen {
+                Button {
+                    Haptics.shared.tick()
+                    withAnimation(morph) { isOpen = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: Circle(), interactive: true)
+                .offset(x: 8, y: -12)
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+                .accessibilityLabel("Close")
+            }
+        }
+        .onDisappear { close(animated: false) }
+    }
+
+    private func choice(_ opponent: Opponent, title: String, subtitle: String, tint: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        return Button {
+            onStart(opponent)
+            // Snap back to one button while the match screen covers the menu.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { close(animated: false) }
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: opponent.symbol)
+                    .font(.system(size: 24, weight: .bold))
+                    .frame(width: 48, height: 48)
+                    .background(.white.opacity(0.18), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.title3.weight(.heavy))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption.weight(.semibold))
+                        .opacity(0.85)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .opacity(0.9)
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+            .padding(.horizontal, 18)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)).animation(.smooth(duration: 0.35).delay(0.12)))
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.rowHeight)
+            .contentShape(shape)
+        }
+        .buttonStyle(GlassPressStyle())
+        .liquidGlass(in: shape, tint: tint, interactive: true)
+        .accessibilityLabel(opponent == .cpu ? "Play against the CPU" : "Two-player match")
+    }
+
+    private func close(animated: Bool) {
+        guard isOpen else { return }
+        if animated {
+            withAnimation(morph) { isOpen = false }
+        } else {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { isOpen = false }
+        }
+    }
+}
+
+/// Gentle press feedback that works with interactive glass.
+private struct GlassPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.smooth(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// Blurs, dims and shrinks a section while the kick-off choices are open.
+    /// Tapping it then closes the choices instead of acting on the section.
+    func recedes(_ active: Bool, onTap: @escaping () -> Void) -> some View {
+        self
+            .blur(radius: active ? 14 : 0)
+            .opacity(active ? 0.45 : 1)
+            .scaleEffect(active ? 0.96 : 1)
+            .allowsHitTesting(!active)
+            .overlay {
+                if active {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onTap)
+                }
+            }
+            .accessibilityHidden(active)
     }
 }

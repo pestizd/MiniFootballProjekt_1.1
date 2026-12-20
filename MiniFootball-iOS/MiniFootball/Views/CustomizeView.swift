@@ -132,7 +132,8 @@ struct TeamEditor: View {
                                     Text(preset.name)
                                         .font(.caption2.weight(.semibold))
                                         .lineLimit(1)
-                                        .frame(width: 70)
+                                        .minimumScaleFactor(0.75)
+                                        .frame(width: 84)
                                 }
                                 .padding(8)
                                 .background {
@@ -292,7 +293,14 @@ struct ThemeGrid: View {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .stroke(selected ? theme.palette.accent.color : .clear, lineWidth: 3)
                             }
+                            .overlay {
+                                PitchAnimationOverlay(theme: theme)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
                             .overlay { if locked { LockedVeil(cornerRadius: 16) } }
+                            .overlay(alignment: .topLeading) {
+                                if theme.isAnimated { AnimatedBadge().padding(8) }
+                            }
                             .shadow(color: selected ? theme.palette.accent.color.opacity(0.6) : .black.opacity(0.2), radius: 10)
                         HStack(spacing: 6) {
                             Image(systemName: theme.symbol)

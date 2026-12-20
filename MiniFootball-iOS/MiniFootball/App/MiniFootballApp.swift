@@ -6,10 +6,26 @@ struct MiniFootballApp: App {
     @State private var stats = StatsStore()
     @State private var router = GameRouter()
     @State private var premium = PremiumStore()
+    @State private var showSplash = !QA.skipSplash
+    @State private var homeRevealed = QA.skipSplash
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            ZStack {
+                RootView()
+                    // The home screen settles into place as the splash opens.
+                    .scaleEffect(homeRevealed ? 1 : 1.12)
+                    .blur(radius: homeRevealed ? 0 : 12)
+                    .opacity(homeRevealed ? 1 : 0.4)
+                if showSplash {
+                    SplashView(onReveal: {
+                        withAnimation(.spring(response: 0.8, dampingFraction: 0.85)) { homeRevealed = true }
+                    }, onFinished: {
+                        showSplash = false
+                    })
+                    .zIndex(1)
+                }
+            }
                 .environment(settings)
                 .environment(stats)
                 .environment(router)
@@ -19,7 +35,10 @@ struct MiniFootballApp: App {
                 .onAppear { applyFeedbackSettings() }
                 .onChange(of: settings.soundOn) { applyFeedbackSettings() }
                 .onChange(of: settings.hapticsOn) { applyFeedbackSettings() }
-                .onAppear { router.premium = premium }
+                .onAppear {
+                    router.premium = premium
+                    QA.apply(router: router)
+                }
         }
     }
 
@@ -95,5 +114,33 @@ struct RootView: View {
         }
         // Keep the hand-tuned layouts intact at the very largest text sizes.
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+}
+
+/// Debug-only launch arguments for checking screens quickly (e.g. in the
+/// simulator): `-qaNoSplash`, `-qaScreen customize|settings|stats|setup|paywall`.
+enum QA {
+    static var skipSplash: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-qaNoSplash")
+        #else
+        false
+        #endif
+    }
+
+    @MainActor
+    static func apply(router: GameRouter) {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-qaScreen"), i + 1 < args.count else { return }
+        switch args[i + 1] {
+        case "customize": router.path = [.customize]
+        case "settings": router.path = [.settings]
+        case "stats": router.path = [.stats]
+        case "setup": router.path = [.setup]
+        case "paywall": router.showPaywall = true
+        default: break
+        }
+        #endif
     }
 }

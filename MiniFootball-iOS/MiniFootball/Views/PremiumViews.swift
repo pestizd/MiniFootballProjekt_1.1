@@ -62,7 +62,7 @@ struct PremiumBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Unlock everything")
                         .font(.headline)
-                    Text("\(PitchTheme.allCases.count) pitches · \(BallStyle.allCases.count) balls · \(TeamStyle.presets.count) kits · custom colours")
+                    Text("\(PitchTheme.allCases.filter(\.isAnimated).count) animated pitches · \(BallStyle.allCases.count) balls · \(TeamStyle.presets.count) kits · custom colours")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -107,7 +107,7 @@ struct PaywallView: View {
     @State private var heroIndex = 0
     @State private var legal: LegalDocument?
 
-    private let heroThemes: [PitchTheme] = [.galaxy, .volcano, .synthwave, .sakura, .arcade, .night]
+    private let heroThemes: [PitchTheme] = [.galaxy, .volcano, .synthwave, .sakura, .arcade, .ice]
     private let heroBalls: [BallStyle] = [.galaxy, .fire, .glow, .gold, .pixel, .ice]
 
     private var heroTheme: PitchTheme { heroThemes[heroIndex % heroThemes.count] }
@@ -121,9 +121,9 @@ struct PaywallView: View {
                 VStack(spacing: 22) {
                     hero
                     VStack(spacing: 6) {
-                        Text("Mini Football")
-                            .font(.system(size: 16, weight: .heavy, design: .rounded))
-                            .tracking(4)
+                        Text("AIR FOOTBALL")
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .tracking(2.5)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 8) {
                             Image(systemName: "crown.fill").foregroundStyle(PremiumColors.gradient)
@@ -196,6 +196,13 @@ struct PaywallView: View {
             }
         }
         .frame(height: 250)
+        .overlay(alignment: .bottom) {
+            if heroTheme.isAnimated {
+                AnimatedBadge()
+                    .offset(y: 14)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
         .accessibilityHidden(true)
     }
 
@@ -203,6 +210,9 @@ struct PaywallView: View {
         VStack(spacing: 12) {
             FeatureRow(symbol: "sportscourt.fill", colors: [.green, .teal],
                        title: "All \(PitchTheme.allCases.count) pitches", text: "Galaxy, Volcano, Synthwave, Arcade and more")
+            FeatureRow(symbol: "sparkles", colors: [Color(red: 0.6, green: 0.3, blue: 1), Color(red: 1, green: 0.35, blue: 0.7)],
+                       title: "\(PitchTheme.allCases.filter(\.isAnimated).count) animated pitches",
+                       text: "Shooting stars, lava embers, falling petals, snow")
             FeatureRow(symbol: "soccerball", colors: [.orange, .red],
                        title: "All \(BallStyle.allCases.count) balls", text: "Golden, Fireball, Ice Crystal, Galaxy…")
             FeatureRow(symbol: "tshirt.fill", colors: [.pink, .purple],

@@ -167,6 +167,9 @@ final class GameScene: SKScene {
             pitchKey = key
         }
         world.addChild(pitch)
+        if let effects = PitchEffects.make(theme: controller.theme, field: fieldRect, dot: dotTexture) {
+            world.addChild(effects)
+        }
 
         // Paddles.
         let paddleDiameter = CGFloat(engine.paddleRadius * 2) * fieldScale.width

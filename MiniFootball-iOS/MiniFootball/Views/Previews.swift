@@ -94,6 +94,7 @@ struct MatchPreview: View {
             ZStack {
                 Image(uiImage: PreviewImages.pitch(theme, size: CGSize(width: 180, height: 300)))
                     .resizable()
+                PitchAnimationOverlay(theme: theme)
                 PaddleView(team: away, size: w * 0.2, rotated: true)
                     .position(x: w * 0.5, y: h * 0.2)
                 BallView(style: ball, accent: theme.palette.accent, size: w * 0.1, spinning: true)

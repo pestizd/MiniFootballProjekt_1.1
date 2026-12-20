@@ -72,13 +72,13 @@ enum Difficulty: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    /// Easy/medium/hard speeds follow the old game's 10/15/20 ratio.
+    /// Tuned so Medium is a fair match for a new player; Pro is the real test.
     var aiProfile: AIProfile {
         switch self {
-        case .easy: AIProfile(maxSpeed: 0.75, reactionTime: 0.30, aimError: 1.4, lookAhead: 0.0, aggression: 0.1)
-        case .medium: AIProfile(maxSpeed: 1.4, reactionTime: 0.13, aimError: 0.7, lookAhead: 0.1, aggression: 0.45)
-        case .hard: AIProfile(maxSpeed: 1.75, reactionTime: 0.075, aimError: 0.45, lookAhead: 0.15, aggression: 0.62)
-        case .pro: AIProfile(maxSpeed: 2.3, reactionTime: 0.035, aimError: 0.2, lookAhead: 0.2, aggression: 0.9)
+        case .easy: AIProfile(maxSpeed: 0.55, reactionTime: 0.42, aimError: 1.9, lookAhead: 0.0, aggression: 0.05)
+        case .medium: AIProfile(maxSpeed: 0.95, reactionTime: 0.24, aimError: 1.15, lookAhead: 0.04, aggression: 0.28)
+        case .hard: AIProfile(maxSpeed: 1.4, reactionTime: 0.12, aimError: 0.7, lookAhead: 0.1, aggression: 0.5)
+        case .pro: AIProfile(maxSpeed: 1.95, reactionTime: 0.06, aimError: 0.35, lookAhead: 0.16, aggression: 0.78)
         }
     }
 }
