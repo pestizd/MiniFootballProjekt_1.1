@@ -93,6 +93,7 @@ final class GameScene: SKScene {
 
     override func willMove(from view: SKView) {
         touchOwners.removeAll()
+        lastFinger.removeAll()
         lastUpdate = nil
     }
 
@@ -327,7 +328,7 @@ final class GameScene: SKScene {
         sprite.size = CGSize(width: d, height: d)
         root.addChild(sprite)
 
-        if controller.ballStyle == .glow || controller.ballStyle == .fire {
+        if [.glow, .fire, .gold, .galaxy].contains(controller.ballStyle) {
             let halo = SKSpriteNode(texture: dotTexture)
             halo.size = CGSize(width: d * 2.4, height: d * 2.4)
             halo.color = controller.ballStyle == .glow ? palette.accent.uiColor : controller.ballStyle.trailColor.uiColor
@@ -501,30 +502,44 @@ final class GameScene: SKScene {
         return point.y < fieldRect.midY ? .bottom : .top
     }
 
-    /// Engine target for a finger: the paddle sits slightly ahead of the finger
-    /// (towards the opponent) so the finger does not hide it.
-    private func target(for touch: UITouch, side: Side) -> Vec2 {
-        var p = location(of: touch)
-        let offset = CGFloat(controller.engine?.paddleRadius ?? 0) * fieldScale.height * 0.35
-        p.y += side == .bottom ? offset : -offset
-        return enginePoint(p)
-    }
+    /// Last finger position (scene points) for each side's active drag.
+    private var lastFinger: [Side: CGPoint] = [:]
 
     private func owner(of touch: UITouch) -> Side? {
         for (side, owned) in touchOwners where owned === touch { return side }
         return nil
     }
 
+    /// Takes ownership of a side for this finger. Touching down never moves the
+    /// player: it only starts a drag, and the player then follows the finger's
+    /// movement (relative drag), so tapping somewhere can't teleport it.
     private func claim(_ touch: UITouch) {
-        guard controller.engine != nil else { return }
-        let side = side(for: location(of: touch))
+        guard let engine = controller.engine else { return }
+        let point = location(of: touch)
+        let side = side(for: point)
         if let current = touchOwners[side] {
             // A stale touch (lost end event) never blocks a side.
             guard current.phase == .ended || current.phase == .cancelled else { return }
         }
         touchOwners[side] = touch
-        controller.setTarget(target(for: touch, side: side), for: side)
+        lastFinger[side] = point
+        // Stop wherever the player is right now instead of finishing an old glide.
+        controller.setTarget(engine.paddle(side).position, for: side)
         paddleSprites[side]?.run(.scale(to: 1.08, duration: 0.08), withKey: "press")
+    }
+
+    /// Moves the side's target by the finger's movement since the last event.
+    private func drag(_ touch: UITouch, side: Side) {
+        guard let engine = controller.engine, let last = lastFinger[side] else { return }
+        let point = location(of: touch)
+        lastFinger[side] = point
+        let dx = Double(point.x - last.x) / Double(max(fieldScale.width, 0.0001))
+        let dy = Double(point.y - last.y) / Double(max(fieldScale.height, 0.0001))
+        guard dx != 0 || dy != 0 else { return }
+        // Start from the clamped target, so dragging past a wall and back
+        // responds immediately instead of first "unwinding" the overshoot.
+        let current = engine.paddle(side).target
+        controller.setTarget(Vec2(current.x + dx, current.y + dy), for: side)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -534,7 +549,7 @@ final class GameScene: SKScene {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             if let side = owner(of: touch) {
-                controller.setTarget(target(for: touch, side: side), for: side)
+                drag(touch, side: side)
             } else {
                 // A spare finger takes over a half that has been released.
                 claim(touch)
@@ -554,6 +569,7 @@ final class GameScene: SKScene {
         for touch in touches {
             if let side = owner(of: touch) {
                 touchOwners[side] = nil
+                lastFinger[side] = nil
                 paddleSprites[side]?.run(.scale(to: 1, duration: 0.1), withKey: "press")
             }
         }

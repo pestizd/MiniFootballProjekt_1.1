@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(StatsStore.self) private var stats
     @Environment(GameRouter.self) private var router
+    @Environment(PremiumStore.self) private var premium
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showHowTo = false
     @State private var appeared = false
@@ -67,6 +68,13 @@ struct HomeView: View {
             Spacer()
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
+                    if !premium.isUnlocked {
+                        Button { router.showPaywall = true } label: {
+                            Image(systemName: "crown.fill").foregroundStyle(PremiumColors.gradient)
+                        }
+                        .buttonStyle(.glassIcon(tint: PremiumColors.gold.opacity(0.25)))
+                        .accessibilityLabel("Premium")
+                    }
                     Button { router.path.append(.stats) } label: { Image(systemName: "chart.bar.fill") }
                         .buttonStyle(.glassIcon)
                         .accessibilityLabel("Stats")
@@ -239,7 +247,7 @@ struct HowToPlayView: View {
     }
 
     private let steps: [Step] = [
-        Step(symbol: "hand.point.up.left.fill", title: "Drag your player", text: "Put a finger anywhere in your half and your player follows it. You can't cross the halfway line."),
+        Step(symbol: "hand.point.up.left.fill", title: "Drag your player", text: "Touch anywhere in your half and slide: your player moves with your finger. Tapping doesn't move it. You can't cross the halfway line."),
         Step(symbol: "soccerball", title: "Hit the ball", text: "Swing through the ball for power. Bank shots off the walls to beat the keeper."),
         Step(symbol: "person.2.fill", title: "Pass & Play", text: "Two players share one phone — one at each end. Both can play at the same time with multi-touch."),
         Step(symbol: "cpu", title: "Beat the CPU", text: "Four difficulty levels, from a sleepy Easy to a ruthless Pro."),

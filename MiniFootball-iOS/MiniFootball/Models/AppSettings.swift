@@ -52,6 +52,7 @@ final class AppSettings {
 
     init() {
         load()
+        CloudSync.shared.observe(Self.key) { [weak self] data in self?.apply(data) }
     }
 
     /// Name shown for the top side: the CPU or the second player's team.
@@ -60,8 +61,13 @@ final class AppSettings {
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: Self.key),
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        guard let data = CloudSync.shared.load(Self.key) else { return }
+        apply(data)
+    }
+
+    /// Applies saved settings (from this device or from iCloud) without re-saving them.
+    private func apply(_ data: Data) {
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         isLoading = true
         setup = stored.setup
         homeTeam = stored.homeTeam.withValidName(fallback: TeamStyle.defaultHome.name)
@@ -90,8 +96,16 @@ final class AppSettings {
         stored.appearance = appearance
         stored.hasSeenOnboarding = hasSeenOnboarding
         if let data = try? JSONEncoder().encode(stored) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+            CloudSync.shared.save(data, key: Self.key)
         }
+    }
+
+    /// Swaps any Premium-only pick for its free equivalent (when Premium ends).
+    func enforceFree() {
+        if !theme.isFree { theme = .stadium }
+        if !ballStyle.isFree { ballStyle = .classic }
+        if !homeTeam.isFree { homeTeam = homeTeam.asFree(fallback: TeamStyle.freePresets[0]) }
+        if !awayTeam.isFree { awayTeam = awayTeam.asFree(fallback: TeamStyle.freePresets[1]) }
     }
 
     func resetCustomization() {
@@ -143,10 +157,20 @@ final class StatsStore {
     private static let key = "minifootball.stats.v1"
     private var stored = Stored() { didSet { save() } }
 
+    @ObservationIgnored private var isApplyingRemote = false
+
     init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+        if let data = CloudSync.shared.load(Self.key),
            let decoded = try? JSONDecoder().decode(Stored.self, from: data) {
+            isApplyingRemote = true
             stored = decoded
+            isApplyingRemote = false
+        }
+        CloudSync.shared.observe(Self.key) { [weak self] data in
+            guard let self, let decoded = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+            self.isApplyingRemote = true
+            self.stored = decoded
+            self.isApplyingRemote = false
         }
     }
 
@@ -190,8 +214,9 @@ final class StatsStore {
     func reset() { stored = Stored() }
 
     private func save() {
+        guard !isApplyingRemote else { return }
         if let data = try? JSONEncoder().encode(stored) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+            CloudSync.shared.save(data, key: Self.key)
         }
     }
 }

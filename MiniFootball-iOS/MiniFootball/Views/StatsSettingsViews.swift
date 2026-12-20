@@ -148,6 +148,8 @@ struct RecordBar: View {
 
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(PremiumStore.self) private var premium
+    @Environment(GameRouter.self) private var router
     @State private var confirmReset = false
 
     var body: some View {
@@ -156,6 +158,11 @@ struct SettingsView: View {
             AmbientBackground(colors: settings.theme.palette.ambient.map(\.color))
             ScrollView {
                 VStack(spacing: 18) {
+                    premiumCard
+                    #if DEBUG
+                    debugCard
+                    #endif
+
                     GlassCard {
                         VStack(alignment: .leading, spacing: 14) {
                             SectionLabel(title: "Game feel", symbol: "slider.horizontal.3")
@@ -180,10 +187,22 @@ struct SettingsView: View {
                         }
                     }
 
+                    syncCard
+
                     Button { confirmReset = true } label: {
                         Label("Reset kits, pitch & ball", systemImage: "paintbrush.pointed.fill")
                     }
                     .buttonStyle(.liquid)
+
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 4) {
+                            SectionLabel(title: "Legal", symbol: "doc.text.fill")
+                                .padding(.bottom, 6)
+                            LinkRow(title: "Terms of Service", symbol: "doc.plaintext.fill") { router.path.append(.terms) }
+                            Divider().opacity(0.4)
+                            LinkRow(title: "Privacy Policy", symbol: "hand.raised.fill") { router.path.append(.privacy) }
+                        }
+                    }
 
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {
@@ -194,6 +213,9 @@ struct SettingsView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             Text("Sound effects: Dustyroom Casual Game Sounds (CC0).")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"))")
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                         }
@@ -210,6 +232,137 @@ struct SettingsView: View {
         .confirmationDialog("Reset customization?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { settings.resetCustomization() }
         }
+        .alert("Premium", isPresented: Binding(get: { premium.message != nil && !router.showPaywall },
+                                               set: { if !$0 { premium.message = nil } })) {
+            Button("OK") { premium.message = nil }
+        } message: {
+            Text(premium.message ?? "")
+        }
+    }
+
+    private var premiumCard: some View {
+        GlassCard(tint: PremiumColors.gold.opacity(premium.isUnlocked ? 0.2 : 0.12)) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    Image(systemName: "crown.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.8))
+                        .frame(width: 50, height: 50)
+                        .background(PremiumColors.gradient, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .shadow(color: PremiumColors.amber.opacity(0.5), radius: 8, y: 3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(premium.isUnlocked ? "Premium unlocked" : "Mini Football Premium")
+                            .font(.headline)
+                        Text(premium.isUnlocked
+                             ? (premium.purchased ? "Thanks for your support!" : "Unlocked for testing (debug)")
+                             : "Every pitch, ball, kit and colour")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if premium.isUnlocked {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title2)
+                            .foregroundStyle(PremiumColors.gradient)
+                    }
+                }
+                if !premium.isUnlocked {
+                    Button { router.showPaywall = true } label: {
+                        Text(premium.priceText.map { "Unlock for \($0)" } ?? "See Premium")
+                            .font(.headline.weight(.heavy))
+                            .foregroundStyle(.black.opacity(0.85))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(PremiumColors.gradient, in: Capsule())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+                if !premium.purchased {
+                    Button {
+                        Task { await premium.restore() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if premium.isWorking { ProgressView().controlSize(.small) }
+                            Text("Restore Purchase")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(premium.isWorking)
+                }
+            }
+        }
+    }
+
+    #if DEBUG
+    private var debugCard: some View {
+        @Bindable var premium = premium
+        return GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel(title: "Developer · debug builds only", symbol: "hammer.fill")
+                Toggle(isOn: Binding(get: { premium.debugUnlocked }, set: { newValue in
+                    premium.debugUnlocked = newValue
+                    if !premium.isUnlocked { settings.enforceFree() }
+                    Haptics.shared.tick()
+                })) {
+                    Label("Free Premium (testing)", systemImage: "crown")
+                        .font(.body.weight(.medium))
+                }
+                .tint(PremiumColors.amber)
+                Text("Turn off to see the app as a free player. Locked picks switch back to the free kits, ball and pitch.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+    #endif
+
+    private var syncCard: some View {
+        let available = CloudSync.shared.isAvailable
+        return GlassCard {
+            HStack(spacing: 14) {
+                Image(systemName: available ? "checkmark.icloud.fill" : "icloud.slash.fill")
+                    .font(.title2)
+                    .foregroundStyle(available ? Color.accentColor : Color.secondary)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(available ? "iCloud sync is on" : "iCloud sync is off")
+                        .font(.subheadline.weight(.bold))
+                    Text(available
+                         ? "Your kits, settings and stats follow you to your other devices. The game always works offline."
+                         : "Sign in to iCloud in the Settings app to keep your progress when you switch devices.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct LinkRow: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: symbol)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

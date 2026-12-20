@@ -200,6 +200,71 @@ enum TextureFactory {
             }
         case .original:
             break
+        case .galaxy:
+            var gen = SeededGenerator(seed: 5)
+            let nebula = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                    colors: [UIColor(red: 0.55, green: 0.25, blue: 0.95, alpha: 0.35).cgColor,
+                                             UIColor(red: 0.55, green: 0.25, blue: 0.95, alpha: 0).cgColor] as CFArray, locations: [0, 1])!
+            for pt in [CGPoint(x: f.minX + f.width * 0.25, y: f.minY + f.height * 0.3),
+                       CGPoint(x: f.maxX - f.width * 0.2, y: f.maxY - f.height * 0.25)] {
+                c.drawRadialGradient(nebula, startCenter: pt, startRadius: 0, endCenter: pt, endRadius: f.width * 0.7, options: [])
+            }
+            for _ in 0..<160 {
+                let x = f.minX + CGFloat.random(in: 0...f.width, using: &gen)
+                let y = f.minY + CGFloat.random(in: 0...f.height, using: &gen)
+                let r = CGFloat.random(in: 0.4...1.6, using: &gen)
+                c.setFillColor(UIColor.white.withAlphaComponent(CGFloat.random(in: 0.3...0.95, using: &gen)).cgColor)
+                c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+            }
+        case .volcano:
+            var gen = SeededGenerator(seed: 13)
+            c.setLineCap(.round)
+            for _ in 0..<16 {
+                var pt = CGPoint(x: f.minX + CGFloat.random(in: 0...f.width, using: &gen),
+                                 y: f.minY + CGFloat.random(in: 0...f.height, using: &gen))
+                let path = CGMutablePath()
+                path.move(to: pt)
+                for _ in 0..<5 {
+                    pt.x += CGFloat.random(in: -30...30, using: &gen)
+                    pt.y += CGFloat.random(in: -30...30, using: &gen)
+                    path.addLine(to: pt)
+                }
+                c.addPath(path)
+                c.setStrokeColor(UIColor(red: 1, green: 0.35, blue: 0.05, alpha: 0.18).cgColor)
+                c.setLineWidth(7)
+                c.strokePath()
+                c.addPath(path)
+                c.setStrokeColor(UIColor(red: 1, green: 0.6, blue: 0.15, alpha: 0.55).cgColor)
+                c.setLineWidth(1.6)
+                c.strokePath()
+            }
+        case .sakura:
+            var gen = SeededGenerator(seed: 17)
+            for _ in 0..<70 {
+                let x = f.minX + CGFloat.random(in: 0...f.width, using: &gen)
+                let y = f.minY + CGFloat.random(in: 0...f.height, using: &gen)
+                let r = CGFloat.random(in: 2...4.5, using: &gen)
+                let a = CGFloat.random(in: 0...(.pi), using: &gen)
+                c.saveGState()
+                c.translateBy(x: x, y: y)
+                c.rotate(by: a)
+                c.setFillColor(UIColor(red: 1, green: 0.75, blue: 0.82, alpha: CGFloat.random(in: 0.55...0.9, using: &gen)).cgColor)
+                c.fillEllipse(in: CGRect(x: -r, y: -r * 0.55, width: r * 2, height: r * 1.1))
+                c.restoreGState()
+            }
+        case .arcade:
+            c.setStrokeColor(p.line.uiColor.withAlphaComponent(0.10).cgColor)
+            c.setLineWidth(1)
+            let step = f.width / 16
+            var x = f.minX
+            while x <= f.maxX { c.move(to: CGPoint(x: x, y: f.minY)); c.addLine(to: CGPoint(x: x, y: f.maxY)); x += step }
+            var y = f.minY
+            while y <= f.maxY { c.move(to: CGPoint(x: f.minX, y: y)); c.addLine(to: CGPoint(x: f.maxX, y: y)); y += step }
+            c.strokePath()
+            // Scanlines.
+            c.setFillColor(UIColor.black.withAlphaComponent(0.18).cgColor)
+            var sy = f.minY
+            while sy < f.maxY { c.fill(CGRect(x: f.minX, y: sy, width: f.width, height: 1)); sy += 3 }
         }
     }
 
@@ -236,6 +301,42 @@ enum TextureFactory {
                 c.strokeEllipse(in: rect.insetBy(dx: d * 0.2, dy: d * 0.2))
             case .star:
                 c.addPath(starPath(center: CGPoint(x: d / 2, y: d / 2), outer: d * 0.3, inner: d * 0.13))
+                c.fillPath()
+            case .sash:
+                c.saveGState()
+                c.translateBy(x: d / 2, y: d / 2)
+                c.rotate(by: -.pi / 4)
+                c.fill(CGRect(x: -d, y: -d * 0.13, width: d * 2, height: d * 0.26))
+                c.restoreGState()
+            case .chevron:
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: 0, y: d * 0.28))
+                path.addLine(to: CGPoint(x: d / 2, y: d * 0.62))
+                path.addLine(to: CGPoint(x: d, y: d * 0.28))
+                path.addLine(to: CGPoint(x: d, y: d * 0.5))
+                path.addLine(to: CGPoint(x: d / 2, y: d * 0.84))
+                path.addLine(to: CGPoint(x: 0, y: d * 0.5))
+                path.closeSubpath()
+                c.addPath(path)
+                c.fillPath()
+            case .checker:
+                let n = 6
+                let cell = d / CGFloat(n)
+                for row in 0..<n {
+                    for col in 0..<n where (row + col) % 2 == 0 {
+                        c.fill(CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
+                    }
+                }
+            case .bolt:
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: d * 0.58, y: d * 0.08))
+                path.addLine(to: CGPoint(x: d * 0.26, y: d * 0.56))
+                path.addLine(to: CGPoint(x: d * 0.48, y: d * 0.56))
+                path.addLine(to: CGPoint(x: d * 0.40, y: d * 0.92))
+                path.addLine(to: CGPoint(x: d * 0.76, y: d * 0.42))
+                path.addLine(to: CGPoint(x: d * 0.54, y: d * 0.42))
+                path.closeSubpath()
+                c.addPath(path)
                 c.fillPath()
             }
 
@@ -360,6 +461,71 @@ enum TextureFactory {
                                    locations: [0, 0.5, 1])!
                 c.drawRadialGradient(g, startCenter: CGPoint(x: d * 0.45, y: d * 0.4), startRadius: 0,
                                      endCenter: center, endRadius: d / 2, options: [.drawsAfterEndLocation])
+
+            case .gold:
+                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                   colors: [UIColor(red: 1, green: 0.96, blue: 0.7, alpha: 1).cgColor,
+                                            UIColor(red: 0.98, green: 0.78, blue: 0.2, alpha: 1).cgColor,
+                                            UIColor(red: 0.62, green: 0.42, blue: 0.05, alpha: 1).cgColor] as CFArray,
+                                   locations: [0, 0.55, 1])!
+                c.drawRadialGradient(g, startCenter: CGPoint(x: d * 0.38, y: d * 0.32), startRadius: 0,
+                                     endCenter: center, endRadius: d * 0.55, options: [.drawsAfterEndLocation])
+                c.setStrokeColor(UIColor(red: 0.55, green: 0.36, blue: 0.02, alpha: 0.55).cgColor)
+                c.setLineWidth(max(0.8, d * 0.03))
+                c.addPath(polygonPath(center: center, radius: d * 0.2, sides: 5, rotation: -.pi / 2))
+                c.strokePath()
+                for i in 0..<5 {
+                    let a = -CGFloat.pi / 2 + CGFloat(i) * 2 * .pi / 5
+                    c.move(to: CGPoint(x: center.x + cos(a) * d * 0.2, y: center.y + sin(a) * d * 0.2))
+                    c.addLine(to: CGPoint(x: center.x + cos(a) * d * 0.5, y: center.y + sin(a) * d * 0.5))
+                }
+                c.strokePath()
+
+            case .ice:
+                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                   colors: [UIColor.white.cgColor,
+                                            UIColor(red: 0.73, green: 0.9, blue: 1, alpha: 1).cgColor,
+                                            UIColor(red: 0.2, green: 0.55, blue: 0.9, alpha: 1).cgColor] as CFArray,
+                                   locations: [0, 0.5, 1])!
+                c.drawRadialGradient(g, startCenter: CGPoint(x: d * 0.4, y: d * 0.35), startRadius: 0,
+                                     endCenter: center, endRadius: d * 0.55, options: [.drawsAfterEndLocation])
+                c.setStrokeColor(UIColor.white.withAlphaComponent(0.85).cgColor)
+                c.setLineWidth(max(0.7, d * 0.025))
+                for i in 0..<6 {
+                    let a = CGFloat(i) * .pi / 3
+                    c.move(to: center)
+                    c.addLine(to: CGPoint(x: center.x + cos(a) * d * 0.42, y: center.y + sin(a) * d * 0.42))
+                }
+                c.strokePath()
+
+            case .galaxy:
+                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                   colors: [UIColor(red: 0.95, green: 0.6, blue: 1, alpha: 1).cgColor,
+                                            UIColor(red: 0.45, green: 0.2, blue: 0.85, alpha: 1).cgColor,
+                                            UIColor(red: 0.06, green: 0.04, blue: 0.25, alpha: 1).cgColor] as CFArray,
+                                   locations: [0, 0.45, 1])!
+                c.drawRadialGradient(g, startCenter: CGPoint(x: d * 0.6, y: d * 0.4), startRadius: 0,
+                                     endCenter: center, endRadius: d * 0.6, options: [.drawsAfterEndLocation])
+                var gen = SeededGenerator(seed: 21)
+                c.setFillColor(UIColor.white.cgColor)
+                for _ in 0..<14 {
+                    let x = CGFloat.random(in: 0...d, using: &gen)
+                    let y = CGFloat.random(in: 0...d, using: &gen)
+                    let r = CGFloat.random(in: 0.4...1.2, using: &gen) * max(0.6, d * 0.03)
+                    c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                }
+
+            case .eightBall:
+                c.setFillColor(UIColor(white: 0.06, alpha: 1).cgColor)
+                c.fill(rect)
+                let disc = rect.insetBy(dx: d * 0.26, dy: d * 0.26)
+                c.setFillColor(UIColor.white.cgColor)
+                c.fillEllipse(in: disc)
+                let font = UIFont.systemFont(ofSize: d * 0.32, weight: .black)
+                let text = NSAttributedString(string: "8", attributes: [.font: font, .foregroundColor: UIColor.black])
+                let ts = text.size()
+                text.draw(at: CGPoint(x: center.x - ts.width / 2, y: center.y - ts.height / 2))
+                shade(c, rect: rect)
             }
         }
     }

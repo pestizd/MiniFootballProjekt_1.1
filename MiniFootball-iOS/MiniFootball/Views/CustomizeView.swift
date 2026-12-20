@@ -15,6 +15,8 @@ struct CustomizeView: View {
     }
 
     @Environment(AppSettings.self) private var settings
+    @Environment(PremiumStore.self) private var premium
+    @Environment(GameRouter.self) private var router
     @State private var tab: Tab = .teams
 
     var body: some View {
@@ -26,6 +28,9 @@ struct CustomizeView: View {
             ScrollView {
                 VStack(spacing: 18) {
                     preview
+                    if !premium.isUnlocked {
+                        PremiumBanner(accent: settings.theme.palette.accent.color) { router.showPaywall = true }
+                    }
                     GlassChipPicker(items: Tab.allCases, selection: $tab, tint: settings.theme.palette.accent.color) { tab in
                         Label(tab.title, systemImage: tab.symbol)
                     }
@@ -77,6 +82,8 @@ struct CustomizeView: View {
 // MARK: - Team editor
 
 struct TeamEditor: View {
+    @Environment(PremiumStore.self) private var premium
+    @Environment(GameRouter.self) private var router
     let title: String
     @Binding var team: TeamStyle
     let accent: Color
@@ -112,12 +119,16 @@ struct TeamEditor: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 12) {
                         ForEach(TeamStyle.presets, id: \.name) { preset in
+                            let locked = !premium.isUnlocked && !preset.isFree
                             Button {
+                                guard !locked else { router.showPaywall = true; return }
                                 withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { team = preset }
                                 Haptics.shared.tick()
                             } label: {
                                 VStack(spacing: 6) {
                                     PaddleView(team: preset, size: 46)
+                                        .opacity(locked ? 0.55 : 1)
+                                        .overlay(alignment: .topTrailing) { if locked { LockBadge().offset(x: 6, y: -4) } }
                                     Text(preset.name)
                                         .font(.caption2.weight(.semibold))
                                         .lineLimit(1)
@@ -131,7 +142,7 @@ struct TeamEditor: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(preset.name)
+                            .accessibilityLabel(locked ? "\(preset.name), Premium" : preset.name)
                             .accessibilityAddTraits(preset == team ? .isSelected : [])
                         }
                     }
@@ -139,6 +150,37 @@ struct TeamEditor: View {
                 }
                 .scrollIndicators(.hidden)
 
+                if premium.isUnlocked {
+                    customKit
+                } else {
+                    Button { router.showPaywall = true } label: {
+                        HStack(spacing: 12) {
+                            HStack(spacing: -10) {
+                                ForEach(Array(TeamStyle.swatches.prefix(5).enumerated()), id: \.offset) { _, swatch in
+                                    Circle().fill(swatch.color).frame(width: 26, height: 26)
+                                        .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1.5))
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Custom colours & patterns").font(.subheadline.weight(.bold))
+                                Text("Design your own kit with Premium").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            LockBadge()
+                        }
+                        .padding(12)
+                        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .liquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                }
+            }
+        }
+        .onDisappear(perform: restoreNameIfEmpty)
+    }
+
+    @ViewBuilder
+    private var customKit: some View {
                 ColorRow(title: "Main colour", color: $team.primary)
                 ColorRow(title: "Second colour", color: $team.secondary)
 
@@ -164,9 +206,6 @@ struct TeamEditor: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-            }
-        }
-        .onDisappear(perform: restoreNameIfEmpty)
     }
 
     /// A blank name would leave the scoreboard and menus empty.
@@ -230,13 +269,17 @@ struct ColorRow: View {
 // MARK: - Pitch themes
 
 struct ThemeGrid: View {
+    @Environment(PremiumStore.self) private var premium
+    @Environment(GameRouter.self) private var router
     @Binding var selection: PitchTheme
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
             ForEach(PitchTheme.allCases) { theme in
                 let selected = selection == theme
+                let locked = !premium.isUnlocked && !theme.isFree
                 Button {
+                    guard !locked else { router.showPaywall = true; return }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { selection = theme }
                     Haptics.shared.tick()
                 } label: {
@@ -249,6 +292,7 @@ struct ThemeGrid: View {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .stroke(selected ? theme.palette.accent.color : .clear, lineWidth: 3)
                             }
+                            .overlay { if locked { LockedVeil(cornerRadius: 16) } }
                             .shadow(color: selected ? theme.palette.accent.color.opacity(0.6) : .black.opacity(0.2), radius: 10)
                         HStack(spacing: 6) {
                             Image(systemName: theme.symbol)
@@ -263,6 +307,7 @@ struct ThemeGrid: View {
                 .buttonStyle(.plain)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
                              tint: selected ? theme.palette.accent.color.opacity(0.3) : nil, interactive: true)
+                .accessibilityLabel(locked ? "\(theme.title), Premium" : theme.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -272,6 +317,8 @@ struct ThemeGrid: View {
 // MARK: - Balls
 
 struct BallGrid: View {
+    @Environment(PremiumStore.self) private var premium
+    @Environment(GameRouter.self) private var router
     @Binding var selection: BallStyle
     let theme: PitchTheme
 
@@ -279,7 +326,9 @@ struct BallGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
             ForEach(BallStyle.allCases) { style in
                 let selected = selection == style
+                let locked = !premium.isUnlocked && !style.isFree
                 Button {
+                    guard !locked else { router.showPaywall = true; return }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { selection = style }
                     Haptics.shared.tick()
                 } label: {
@@ -291,7 +340,9 @@ struct BallGrid: View {
                                 .overlay(Circle().stroke(theme.palette.line.color.opacity(0.6), lineWidth: 2))
                             BallView(style: style, accent: theme.palette.accent, size: 40, spinning: selected)
                                 .id(selected)
+                                .opacity(locked ? 0.6 : 1)
                         }
+                        .overlay(alignment: .topTrailing) { if locked { LockBadge() } }
                         Text(style.title)
                             .font(.caption.weight(.bold))
                             .lineLimit(1)
@@ -303,7 +354,7 @@ struct BallGrid: View {
                 .buttonStyle(.plain)
                 .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous),
                              tint: selected ? theme.palette.accent.color.opacity(0.35) : nil, interactive: true)
-                .accessibilityLabel(style.title)
+                .accessibilityLabel(locked ? "\(style.title), Premium" : style.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
