@@ -12,6 +12,11 @@ enum TextureFactory {
         /// Playing area in UIKit (top-left origin) coordinates.
         var field: CGRect
         var goalWidth: CGFloat
+        /// The width the markings are sized from: the pitch width on a phone, less on a squarer
+        /// tablet pitch (same rule as `MatchEngine.sizingWidth`).
+        var markWidth: CGFloat {
+            CGFloat(MatchEngine.sizingWidth(fieldWidth: Double(field.width), fieldHeight: Double(field.height)))
+        }
     }
 
     /// The pitch as one opaque bitmap.
@@ -100,11 +105,11 @@ enum TextureFactory {
     // Geometry shared by `pitchImage` and `pitchLinesImage`, so the two can never drift apart.
 
     private static func markingLineWidth(_ g: PitchGeometry) -> CGFloat {
-        max(2, g.field.width * 0.011)
+        max(2, g.markWidth * 0.011)
     }
 
     private static func turfCornerRadius(_ g: PitchGeometry, theme: PitchTheme) -> CGFloat {
-        theme == .original ? 0 : g.field.width * 0.05
+        theme == .original ? 0 : g.markWidth * 0.05
     }
 
     /// Top and bottom goal mouths (UIKit coordinates).
@@ -141,7 +146,7 @@ enum TextureFactory {
             c.move(to: CGPoint(x: f.minX, y: f.midY))
             c.addLine(to: CGPoint(x: f.maxX, y: f.midY))
             c.strokePath()
-            let circleR = f.width * 0.17
+            let circleR = g.markWidth * 0.17
             c.strokeEllipse(in: CGRect(x: f.midX - circleR, y: f.midY - circleR, width: circleR * 2, height: circleR * 2))
             let spot = lineWidth * 1.6
             c.fillEllipse(in: CGRect(x: f.midX - spot, y: f.midY - spot, width: spot * 2, height: spot * 2))
@@ -160,7 +165,7 @@ enum TextureFactory {
                 let py = top ? f.minY + boxH * 0.72 : f.maxY - boxH * 0.72
                 c.fillEllipse(in: CGRect(x: f.midX - spot * 0.8, y: py - spot * 0.8, width: spot * 1.6, height: spot * 1.6))
                 // "D" arc.
-                let arcR = f.width * 0.12
+                let arcR = g.markWidth * 0.12
                 let arcY = top ? f.minY + boxH : f.maxY - boxH
                 c.addArc(center: CGPoint(x: f.midX, y: py), radius: max(arcR, abs(arcY - py) + 1),
                          startAngle: 0, endAngle: .pi * 2, clockwise: false)
@@ -172,8 +177,8 @@ enum TextureFactory {
             }
 
             // Corner arcs.
-            if theme == .original || corner < f.width * 0.06 {
-                let cr = f.width * 0.035
+            if theme == .original || corner < g.markWidth * 0.06 {
+                let cr = g.markWidth * 0.035
                 let corners: [(CGPoint, Double)] = [(CGPoint(x: f.minX, y: f.minY), 0), (CGPoint(x: f.maxX, y: f.minY), Double.pi / 2),
                                                     (CGPoint(x: f.maxX, y: f.maxY), Double.pi), (CGPoint(x: f.minX, y: f.maxY), Double.pi * 1.5)]
                 for (pt, start) in corners {

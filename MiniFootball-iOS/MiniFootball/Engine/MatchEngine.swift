@@ -111,13 +111,23 @@ final class MatchEngine {
     private static let hitEventCooldown: Double = 0.09
     private static let maxSubsteps = 48
 
+    /// A phone's pitch is about twice as tall as it is wide, and goals, players and ball are sized from
+    /// its width. A tablet's pitch fills its squarer screen, so there the sizes come from the height
+    /// instead (as if the pitch had this height / width shape): everything keeps the proportions it has
+    /// on a phone rather than growing with the extra width. Phones are above the limit and unchanged.
+    static let sizingAspect: Double = 1.85
+    static func sizingWidth(fieldWidth: Double, fieldHeight: Double) -> Double {
+        min(fieldWidth, fieldHeight / sizingAspect)
+    }
+
     init(fieldSize: Vec2, rules: MatchRules, config: PhysicsConfig = PhysicsConfig()) {
         self.fieldSize = fieldSize
         self.rules = rules
         self.config = config
-        goalWidth = fieldSize.x * config.goalWidthFraction
-        paddleRadius = fieldSize.x * config.paddleRadiusFraction
-        ballRadius = fieldSize.x * config.ballRadiusFraction
+        let reference = Self.sizingWidth(fieldWidth: fieldSize.x, fieldHeight: fieldSize.y)
+        goalWidth = reference * config.goalWidthFraction
+        paddleRadius = reference * config.paddleRadiusFraction
+        ballRadius = reference * config.ballRadiusFraction
         restart()
     }
 
