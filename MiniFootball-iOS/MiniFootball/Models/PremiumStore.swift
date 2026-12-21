@@ -24,7 +24,7 @@ final class PremiumStore {
     private(set) var isWorking = false
     var message: String?
 
-    #if DEBUG
+    #if DEBUG || TESTER_SWITCH
     var debugUnlocked: Bool {
         didSet { UserDefaults.standard.set(debugUnlocked, forKey: Self.debugKey) }
     }
@@ -38,7 +38,7 @@ final class PremiumStore {
 
     init() {
         purchased = UserDefaults.standard.bool(forKey: Self.purchasedKey)
-        #if DEBUG
+        #if DEBUG || TESTER_SWITCH
         debugUnlocked = UserDefaults.standard.bool(forKey: Self.debugKey)
         #endif
         updates = Task { [weak self] in

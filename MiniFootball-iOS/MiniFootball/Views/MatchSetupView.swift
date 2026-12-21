@@ -75,13 +75,8 @@ struct MatchSetupView: View {
     private func opponentSection(setup: Binding<MatchSetup>) -> some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
-                SectionLabel(title: "Opponent", symbol: "person.fill.questionmark")
-                GlassChipPicker(items: Opponent.allCases, selection: setup.opponent, tint: settings.setup.mode.gradient[0]) { opponent in
-                    Label(opponent.title, systemImage: opponent.symbol)
-                }
-                if setup.wrappedValue.opponent == .cpu {
-                    SectionLabel(title: "Difficulty", symbol: "dial.medium.fill")
-                        .padding(.top, 4)
+                Group {
+                    SectionLabel(title: "CPU difficulty", symbol: "dial.medium.fill")
                     GlassChipPicker(items: Difficulty.allCases, selection: setup.difficulty, tint: settings.setup.mode.gradient[0]) { level in
                         VStack(spacing: 3) {
                             Image(systemName: level.symbol)
@@ -94,13 +89,8 @@ struct MatchSetupView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                } else {
-                    Text("Hand the phone to a friend: you play from the bottom, they play from the top.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
-            .animation(.snappy, value: setup.wrappedValue.opponent)
         }
     }
 

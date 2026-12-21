@@ -2,9 +2,8 @@ import SwiftUI
 
 // MARK: - Liquid Glass helpers
 //
-// On iOS 26+ these use the system Liquid Glass APIs (`glassEffect`,
-// `GlassEffectContainer`). On older systems they fall back to a frosted
-// material with a soft specular edge, so the app still looks the part.
+// Thin wrappers over the system Liquid Glass APIs (`glassEffect`,
+// `GlassEffectContainer`). The app requires iOS 26, so there is no fallback.
 
 extension View {
     /// Liquid Glass in a capsule.
@@ -13,34 +12,10 @@ extension View {
     }
 
     /// Liquid Glass in any shape.
-    @ViewBuilder
     func liquidGlass<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(Self.makeGlass(tint: tint, interactive: interactive), in: shape)
-        } else {
-            self
-                .background {
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        if let tint { shape.fill(tint.opacity(0.35)) }
-                        shape.fill(
-                            LinearGradient(colors: [.white.opacity(0.22), .clear, .white.opacity(0.05)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
-                    }
-                }
-                .overlay {
-                    shape.stroke(
-                        LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.25)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: 1
-                    )
-                }
-                .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-        }
+        self.glassEffect(Self.makeGlass(tint: tint, interactive: interactive), in: shape)
     }
 
-    @available(iOS 26.0, *)
     fileprivate static func makeGlass(tint: Color?, interactive: Bool) -> Glass {
         var glass = Glass.regular
         if let tint { glass = glass.tint(tint) }
@@ -48,28 +23,19 @@ extension View {
         return glass
     }
 
-    /// Lets a group of glass views blend and morph into each other on iOS 26.
-    @ViewBuilder
+    /// Lets a group of glass views blend and morph into each other.
     func glassUnion<ID: Hashable & Sendable>(id: ID, namespace: Namespace.ID) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffectID(id, in: namespace)
-        } else {
-            self
-        }
+        self.glassEffectID(id, in: namespace)
     }
 }
 
-/// Wraps `GlassEffectContainer` when available.
+/// Wraps `GlassEffectContainer`.
 struct GlassGroup<Content: View>: View {
     var spacing: CGFloat = 16
     @ViewBuilder var content: Content
 
     var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
-        }
+        GlassEffectContainer(spacing: spacing) { content }
     }
 }
 
@@ -217,6 +183,10 @@ struct GlassChipPicker<Item: Hashable & Identifiable, ItemLabel: View>: View whe
 /// Metal with `drawingGroup()`, so the backdrop stays cheap. It freezes when
 /// Reduce Motion is on, when the app is inactive, when the view is off screen
 /// and while a match is being played on top of the menus.
+///
+/// The graphics tier picks the style: LOW draws a single still frame with no
+/// timeline at all, MEDIUM is the classic drifting backdrop, HIGH swaps the
+/// blobs for an animated `MeshGradient`.
 struct AmbientBackground: View {
     let colors: [Color]
 
@@ -224,7 +194,9 @@ struct AmbientBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(GameRouter.self) private var router: GameRouter?
+    @Environment(AppSettings.self) private var settings: AppSettings?
     @State private var isVisible = false
+    @State private var style = Graphics.menu.menuBackdrop
 
     private var isPaused: Bool {
         reduceMotion || !isVisible || scenePhase != .active || router?.match != nil
@@ -232,15 +204,70 @@ struct AmbientBackground: View {
 
     var body: some View {
         let scrim = scrimColor
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: isPaused)) { context in
-            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
-            canvas(time: t, scrim: scrim)
+        Group {
+            switch style {
+            case .still:
+                // One frame, no timeline: nothing is redrawn until the theme changes.
+                canvas(time: 0, scrim: scrim)
+            case .classic:
+                TimelineView(.animation(minimumInterval: 1.0 / FrameRate.backdrop, paused: isPaused)) { context in
+                    let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                    canvas(time: t, scrim: scrim)
+                }
+            case .mesh:
+                TimelineView(.animation(minimumInterval: 1.0 / FrameRate.backdrop, paused: isPaused)) { context in
+                    let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                    mesh(time: t, scrim: scrim)
+                }
+            }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { isVisible = true }
+        .onAppear {
+            isVisible = true
+            refreshStyle()
+        }
         .onDisappear { isVisible = false }
+        .onChange(of: settings?.graphics) { _, _ in refreshStyle() }
+        // Low Power Mode / heat drops the HIGH backdrop back to the classic one.
+        .onReceive(FrameRate.changes) { _ in refreshStyle() }
+    }
+
+    private func refreshStyle() {
+        let wanted = Graphics.menu.menuBackdrop
+        if wanted != style { style = wanted }
+    }
+
+    /// HIGH: a 3 x 3 mesh in the theme's colours. The corners and edge points
+    /// stay on the border (edge points slide along it); the centre point roams.
+    private func mesh(time t: Double, scrim: Color) -> some View {
+        let base = colors.last ?? .black
+        let a = colors.first ?? base
+        let b = colors.count > 1 ? colors[1] : a
+        let c = colors.count > 2 ? colors[2] : b
+        func wave(_ speed: Double, _ phase: Double) -> Float { Float(sin(t * speed + phase)) }
+        let points: [SIMD2<Float>] = [
+            [0, 0], [0.5 + 0.22 * wave(0.21, 0.4), 0], [1, 0],
+            [0, 0.5 + 0.2 * wave(0.17, 2.1)],
+            [0.5 + 0.24 * wave(0.26, 1.3), 0.5 + 0.22 * wave(0.19, 4.2)],
+            [1, 0.5 + 0.2 * wave(0.23, 5.0)],
+            [0, 1], [0.5 + 0.22 * wave(0.15, 3.3), 1], [1, 1],
+        ]
+        let meshColors: [Color] = [
+            a, b.opacity(0.85), base,
+            c.opacity(0.8), a.opacity(0.9), b,
+            base, c, a.opacity(0.75),
+        ]
+        return ZStack {
+            base
+            MeshGradient(width: 3, height: 3, points: points, colors: meshColors,
+                         background: base, smoothsColors: true)
+            scrim
+            PitchLines()
+                .stroke((colorScheme == .dark ? Color.white : Color.black).opacity(0.07), lineWidth: 2)
+                .padding(28)
+        }
     }
 
     private func canvas(time t: Double, scrim: Color) -> some View {

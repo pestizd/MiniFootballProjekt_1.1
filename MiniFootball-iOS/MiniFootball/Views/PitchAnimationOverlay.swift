@@ -1,15 +1,26 @@
 import SwiftUI
 
 /// Lightweight menu version of the live pitch effects, drawn with Canvas at
-/// 30 fps on top of a static pitch preview. Freezes with Reduce Motion.
+/// 30 fps on top of a static pitch preview. Freezes with Reduce Motion, when
+/// the app is inactive, when the preview is off screen and while a match is
+/// being played on top of the menus. Not mounted at all on the LOW tier.
 struct PitchAnimationOverlay: View {
     let theme: PitchTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(GameRouter.self) private var router: GameRouter?
+    @Environment(AppSettings.self) private var settings: AppSettings?
+    @State private var isVisible = false
+
+    private var isPaused: Bool {
+        reduceMotion || !isVisible || scenePhase != .active || router?.match != nil
+    }
 
     var body: some View {
-        if theme.isAnimated {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { context in
+        // Reading the setting makes the view follow a tier change made in Settings.
+        let _ = settings?.graphics
+        if theme.isAnimated && Graphics.menu.menuOverlays {
+            TimelineView(.animation(minimumInterval: 1.0 / FrameRate.menuEffects, paused: isPaused)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 Canvas { ctx, size in
                     draw(&ctx, size: size, t: t)
@@ -17,6 +28,8 @@ struct PitchAnimationOverlay: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .onAppear { isVisible = true }
+            .onDisappear { isVisible = false }
         }
     }
 
@@ -101,7 +114,7 @@ struct PitchAnimationOverlay: View {
 struct AnimatedBadge: View {
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "sparkles")
+            Image(systemName: "livephoto")
             Text("ANIMATED")
         }
         .font(.system(size: 9, weight: .black, design: .rounded))

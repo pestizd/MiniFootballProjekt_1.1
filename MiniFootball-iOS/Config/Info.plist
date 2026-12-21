@@ -13,6 +13,15 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
+	<!-- Nearby play: find and talk to the other iPhone directly (Multipeer Connectivity plus a direct UDP link). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Air Football uses your local network to find nearby friends and play together, device to device. No internet is used.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airfootball._tcp</string>
+		<string>_airfootball._udp</string>
+		<string>_airfootball-rt._udp</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

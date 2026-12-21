@@ -15,35 +15,43 @@ extension PitchTheme {
 /// Everything uses particle emitters and simple repeating actions, so the
 /// cost per frame stays tiny even at 120 Hz. The whole layer pauses with the
 /// match (it lives in the scene's `world` node).
+@MainActor
 enum PitchEffects {
     static let zPosition: CGFloat = 5
 
     /// `field` is the playing area in scene coordinates (origin bottom-left).
-    static func make(theme: PitchTheme, field f: CGRect, dot: SKTexture) -> SKNode? {
+    /// `density` scales the particle birth rates and `additive` allows additive
+    /// blending; both come from the scene's graphics profile. The defaults are
+    /// the classic (MEDIUM) look: `nil` means `FrameRate.effectsScale` (a
+    /// main-actor value cannot be written as a default argument).
+    static func make(theme: PitchTheme, field f: CGRect, dot: SKTexture,
+                     density requestedDensity: CGFloat? = nil, additive: Bool = true) -> SKNode? {
         guard theme.isAnimated, !UIAccessibility.isReduceMotionEnabled else { return nil }
         let root = SKNode()
         root.zPosition = zPosition
+        let density = requestedDensity ?? FrameRate.effectsScale
+        let glowBlend: SKBlendMode = additive ? .add : .alpha
         let center = CGPoint(x: f.midX, y: f.midY)
 
         switch theme {
         case .galaxy:
             // Twinkling stars.
             let stars = emitter(dot, at: center, range: CGVector(dx: f.width, dy: f.height))
-            stars.particleBirthRate = 9
+            stars.particleBirthRate = 9 * density
             stars.particleLifetime = 2.6
             stars.particleLifetimeRange = 1
             stars.particleScale = 0.22
             stars.particleScaleRange = 0.15
             stars.particleColor = UIColor(red: 0.85, green: 0.85, blue: 1, alpha: 1)
             stars.particleAlphaSequence = SKKeyframeSequence(keyframeValues: [0, 0.95, 0], times: [0, 0.5, 1])
-            stars.particleBlendMode = .add
+            stars.particleBlendMode = glowBlend
             root.addChild(stars)
             // Shooting stars every few seconds.
             let streak = SKSpriteNode(texture: dot)
             streak.size = CGSize(width: f.width * 0.32, height: 3)
             streak.color = .white
             streak.colorBlendFactor = 1
-            streak.blendMode = .add
+            streak.blendMode = glowBlend
             streak.alpha = 0
             root.addChild(streak)
             let shoot = SKAction.run { [weak streak] in
@@ -68,7 +76,7 @@ enum PitchEffects {
                 glow.position = CGPoint(x: f.minX + f.width * fx, y: f.minY + f.height * fy)
                 glow.color = UIColor(red: 1, green: 0.35, blue: 0.05, alpha: 1)
                 glow.colorBlendFactor = 1
-                glow.blendMode = .add
+                glow.blendMode = glowBlend
                 glow.alpha = 0.1
                 let period = Double.random(in: 1.4...2.2)
                 glow.run(.repeatForever(.sequence([.fadeAlpha(to: 0.28, duration: period),
@@ -77,7 +85,7 @@ enum PitchEffects {
             }
             // Rising embers.
             let embers = emitter(dot, at: CGPoint(x: f.midX, y: f.minY + f.height * 0.5), range: CGVector(dx: f.width, dy: f.height))
-            embers.particleBirthRate = 16
+            embers.particleBirthRate = 16 * density
             embers.particleLifetime = 2.8
             embers.particleLifetimeRange = 1
             embers.emissionAngle = .pi / 2
@@ -89,11 +97,11 @@ enum PitchEffects {
             embers.particleScaleSpeed = -0.05
             embers.particleColor = UIColor(red: 1, green: 0.55, blue: 0.15, alpha: 1)
             embers.particleAlphaSequence = SKKeyframeSequence(keyframeValues: [0, 1, 0], times: [0, 0.2, 1])
-            embers.particleBlendMode = .add
+            embers.particleBlendMode = glowBlend
             root.addChild(embers)
 
         case .sakura:
-            let petals = fallingEmitter(TextureFactory.petalTexture, field: f, speed: 38, birthRate: 5)
+            let petals = fallingEmitter(TextureFactory.petalTexture, field: f, speed: 38, birthRate: 5 * density)
             petals.particleScale = 0.9
             petals.particleScaleRange = 0.4
             petals.particleRotationRange = .pi * 2
@@ -105,7 +113,7 @@ enum PitchEffects {
             root.addChild(petals)
 
         case .ice:
-            let snow = fallingEmitter(dot, field: f, speed: 26, birthRate: 12)
+            let snow = fallingEmitter(dot, field: f, speed: 26, birthRate: 12 * density)
             snow.particleScale = 0.16
             snow.particleScaleRange = 0.1
             snow.particleColor = .white
@@ -120,7 +128,7 @@ enum PitchEffects {
             beam.size = CGSize(width: f.width * 1.6, height: isArcade ? 26 : 70)
             beam.color = isArcade ? UIColor(red: 0.25, green: 1, blue: 0.2, alpha: 1) : UIColor(red: 1, green: 0.3, blue: 0.85, alpha: 1)
             beam.colorBlendFactor = 1
-            beam.blendMode = .add
+            beam.blendMode = glowBlend
             beam.alpha = isArcade ? 0.35 : 0.3
             beam.position = CGPoint(x: f.midX, y: isArcade ? f.maxY : f.minY)
             let duration = isArcade ? 2.6 : 3.6
@@ -137,7 +145,7 @@ enum PitchEffects {
                 pulse.position = center
                 pulse.color = UIColor(red: 0.55, green: 0.2, blue: 1, alpha: 1)
                 pulse.colorBlendFactor = 1
-                pulse.blendMode = .add
+                pulse.blendMode = glowBlend
                 pulse.alpha = 0.04
                 pulse.run(.repeatForever(.sequence([.fadeAlpha(to: 0.16, duration: 1.1), .fadeAlpha(to: 0.04, duration: 1.1)])))
                 root.addChild(pulse)

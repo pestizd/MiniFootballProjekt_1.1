@@ -182,7 +182,7 @@ enum PitchTheme: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .stadium: "sun.max.fill"
         case .night: "moon.stars.fill"
-        case .synthwave: "sparkles"
+        case .synthwave: "waveform"
         case .ice: "snowflake"
         case .beach: "beach.umbrella.fill"
         case .original: "clock.arrow.circlepath"

@@ -9,6 +9,9 @@ struct HomeView: View {
     @State private var showHowTo = false
     @State private var appeared = false
     @State private var kickOffOpen = false
+    @State private var nearby: NearbyService?
+    @State private var pendingNearbyStart: NetStart?
+    @State private var lastNearby: NearbyService?
 
     var body: some View {
         ZStack {
@@ -41,13 +44,45 @@ struct HomeView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showHowTo) { HowToPlayView() }
+        .sheet(item: $nearby, onDismiss: {
+            // Start only after the lobby is gone, so the match screen can appear.
+            if let start = pendingNearbyStart, let link = lastNearby {
+                pendingNearbyStart = nil
+                router.startNearbyMatch(start, link: link, settings: settings, stats: stats)
+            }
+        }) { service in
+            NearbyLobbyView(service: service) { start in
+                lastNearby = service
+                pendingNearbyStart = start
+                nearby = nil
+            }
+        }
         .onAppear {
             if !appeared {
                 withAnimation(reduceMotion ? Animation.easeOut(duration: 0.2) : .spring(response: 0.7, dampingFraction: 0.8)) {
                     appeared = true
                 }
             }
-            if !settings.hasSeenOnboarding {
+            if QA.openNearby && nearby == nil && router.match == nil { openNearby() }
+            if QA.flag("-qaMatch") && router.match == nil {
+                #if DEBUG
+                // A HIGH test match waits (at most 6 s) for the Metal chain, which is still
+                // compiling this early after launch; otherwise it would always start as MEDIUM.
+                Task { @MainActor in
+                    Graphics.bootstrap()
+                    if Graphics.wantsPostFX {
+                        PostFX.shared.prewarm()
+                        var waited = 0
+                        while !PostFX.shared.isReady && PostFX.shared.state != .failed && waited < 60 {
+                            try? await Task.sleep(for: .milliseconds(100))
+                            waited += 1
+                        }
+                    }
+                    if router.match == nil { router.startMatch(settings: settings, stats: stats) }
+                }
+                #endif
+            }
+            if !settings.hasSeenOnboarding && !QA.openNearby {
                 settings.hasSeenOnboarding = true
                 // Wait for the splash screen to finish first.
                 Task { @MainActor in
@@ -109,7 +144,7 @@ struct HomeView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionLabel(title: "Next match", symbol: "sparkles")
+                    SectionLabel(title: "Next match", symbol: "soccerball")
                     teamRow(settings.homeTeam, label: "You")
                     Text("VS")
                         .font(.caption2.weight(.black))
@@ -147,6 +182,14 @@ struct HomeView: View {
 
     // MARK: Play
 
+    private func openNearby() {
+        // Free players join with a free kit; Premium players bring their own.
+        let team = settings.homeTeam.withValidName(fallback: "Player")
+        let myTeam = premium.isUnlocked ? team : team.asFree(fallback: TeamStyle.freePresets[0])
+        nearby = NearbyService(team: myTeam, premium: premium.isUnlocked)
+        Haptics.shared.tick()
+    }
+
     private func closeKickOff() {
         withAnimation(KickOffButton.motion(reduceMotion)) { kickOffOpen = false }
     }
@@ -155,10 +198,13 @@ struct HomeView: View {
         KickOffButton(isOpen: $kickOffOpen, accent: settings.theme.palette.accent.color,
                       teamColors: [settings.homeTeam.primary.color, settings.awayTeam.primary.color],
                       cpuSubtitle: "\(settings.setup.difficulty.title) · \(settings.setup.mode.title)",
-                      localSubtitle: settings.setup.mode.title) { opponent in
-            settings.setup.opponent = opponent
-            router.startMatch(settings: settings, stats: stats)
-        }
+                      localSubtitle: settings.setup.mode.title,
+                      nearbyLocked: !premium.isUnlocked,
+                      onStart: { opponent in
+                          settings.setup.opponent = opponent
+                          router.startMatch(settings: settings, stats: stats)
+                      },
+                      onNearby: { openNearby() })
     }
 
     // MARK: Menu
@@ -296,20 +342,24 @@ struct KickOffButton: View {
     let teamColors: [Color]
     let cpuSubtitle: String
     let localSubtitle: String
+    var nearbyLocked = false
     let onStart: (Opponent) -> Void
+    var onNearby: () -> Void = {}
 
     @Binding var isOpen: Bool
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(isOpen: Binding<Bool>, accent: Color, teamColors: [Color], cpuSubtitle: String, localSubtitle: String,
-         onStart: @escaping (Opponent) -> Void) {
+         nearbyLocked: Bool = false, onStart: @escaping (Opponent) -> Void, onNearby: @escaping () -> Void = {}) {
         _isOpen = isOpen
         self.accent = accent
         self.teamColors = teamColors
         self.cpuSubtitle = cpuSubtitle
         self.localSubtitle = localSubtitle
+        self.nearbyLocked = nearbyLocked
         self.onStart = onStart
+        self.onNearby = onNearby
     }
 
     /// One shared, critically damped spring: smooth, no wobble.
@@ -328,10 +378,20 @@ struct KickOffButton: View {
         GlassGroup(spacing: 4) {
             VStack(spacing: Self.rowGap) {
                 if isOpen {
-                    choice(.cpu, title: "vs CPU", subtitle: cpuSubtitle, tint: accent)
+                    choice(symbol: Opponent.cpu.symbol, title: "vs CPU", subtitle: cpuSubtitle, tint: accent,
+                           label: "Play against the CPU") { start(.cpu) }
                         .glassUnion(id: "cpu", namespace: glass)
-                    choice(.local, title: "2 Players", subtitle: localSubtitle, tint: secondColor)
+                    choice(symbol: Opponent.local.symbol, title: "2 Players", subtitle: localSubtitle, tint: secondColor,
+                           label: "Two players on this device") { start(.local) }
                         .glassUnion(id: "local", namespace: glass)
+                    choice(symbol: "antenna.radiowaves.left.and.right", title: "Nearby",
+                           subtitle: nearbyLocked ? "Two devices · join a friend free" : "Two devices · no internet",
+                           tint: Color(red: 0.35, green: 0.45, blue: 1), crown: nearbyLocked,
+                           label: "Play with a nearby device") {
+                        onNearby()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { close(animated: false) }
+                    }
+                    .glassUnion(id: "nearby", namespace: glass)
                 } else {
                     Button {
                         Haptics.shared.tick()
@@ -353,7 +413,7 @@ struct KickOffButton: View {
                 }
             }
         }
-        .frame(height: isOpen ? Self.rowHeight * 2 + Self.rowGap : 72, alignment: .top)
+        .frame(height: isOpen ? Self.rowHeight * 3 + Self.rowGap * 2 : 72, alignment: .top)
         // The choices lift towards the player while the rest of the screen recedes.
         .scaleEffect(isOpen ? 1.04 : 1)
         .shadow(color: .black.opacity(isOpen ? 0.35 : 0), radius: isOpen ? 24 : 0, y: isOpen ? 14 : 0)
@@ -379,22 +439,28 @@ struct KickOffButton: View {
         .onDisappear { close(animated: false) }
     }
 
-    private func choice(_ opponent: Opponent, title: String, subtitle: String, tint: Color) -> some View {
+    private func start(_ opponent: Opponent) {
+        onStart(opponent)
+        // Snap back to one button while the match screen covers the menu.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { close(animated: false) }
+    }
+
+    private func choice(symbol: String, title: String, subtitle: String, tint: Color, crown: Bool = false,
+                        label: String, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
-        return Button {
-            onStart(opponent)
-            // Snap back to one button while the match screen covers the menu.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { close(animated: false) }
-        } label: {
+        return Button(action: action) {
             HStack(spacing: 16) {
-                Image(systemName: opponent.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: 24, weight: .bold))
                     .frame(width: 48, height: 48)
                     .background(.white.opacity(0.18), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.title3.weight(.heavy))
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.title3.weight(.heavy))
+                            .lineLimit(1)
+                        if crown { LockBadge().scaleEffect(0.85) }
+                    }
                     Text(subtitle)
                         .font(.caption.weight(.semibold))
                         .opacity(0.85)
@@ -416,7 +482,7 @@ struct KickOffButton: View {
         }
         .buttonStyle(GlassPressStyle())
         .liquidGlass(in: shape, tint: tint, interactive: true)
-        .accessibilityLabel(opponent == .cpu ? "Play against the CPU" : "Two-player match")
+        .accessibilityLabel(label)
     }
 
     private func close(animated: Bool) {
@@ -443,9 +509,10 @@ private struct GlassPressStyle: ButtonStyle {
 extension View {
     /// Blurs, dims and shrinks a section while the kick-off choices are open.
     /// Tapping it then closes the choices instead of acting on the section.
+    /// On the LOW graphics tier the live blur is skipped (dim and shrink only).
     func recedes(_ active: Bool, onTap: @escaping () -> Void) -> some View {
         self
-            .blur(radius: active ? 14 : 0)
+            .blur(radius: active && Graphics.menu.menuBlur ? 14 : 0)
             .opacity(active ? 0.45 : 1)
             .scaleEffect(active ? 0.96 : 1)
             .allowsHitTesting(!active)

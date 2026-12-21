@@ -76,8 +76,14 @@ final class MatchEngine {
     // Per-paddle frame state (index = Side.rawValue). Fixed-size, reused every frame.
     private var frameStart: [Vec2] = [.zero, .zero]
     private var frameEnd: [Vec2] = [.zero, .zero]
-    private var prevDisplacement: [Vec2] = [.zero, .zero]
-    private var prevFrameDt: [Double] = [0, 0]
+    /// The last ticks of each paddle's movement: the hit velocity is averaged over them.
+    private var motion: [PaddleMotion] = [PaddleMotion(), PaddleMotion()]
+    /// How many ticks the paddle velocity is averaged over: two rendered frames. The match loop sets
+    /// it to the ticks of this frame plus those of the frame before, so 60 Hz (two ticks a frame)
+    /// feels like 120 Hz (one), also when a frame was dropped in between.
+    var velocityWindowTicks = 2
+    /// The ticks of the current rendered frame (set by the match loop together with the window).
+    var frameTicks = 1
     /// Strongest hit this frame per paddle (-1 = none), and per-paddle event cooldown.
     private var pendingHit: [Double] = [-1, -1]
     private var hitCooldown: [Double] = [0, 0]
@@ -85,7 +91,19 @@ final class MatchEngine {
     private var pendingPost = false
     private var postCooldown: Double = 0
 
+    // Nearby play. Local and CPU matches never set these, so their path through `step` is unchanged.
+    /// The joining phone's engine: no goals, no clock, no phase changes, no respawns, no kick-off placement.
+    var predictOnly = false
+    /// Paddles that follow reported samples instead of gliding to a target (index = Side.rawValue).
+    private var driven: [Bool] = [false, false]
+    private var drivenPosition: [Vec2] = [.zero, .zero]
+    private var drivenVelocity: [Vec2] = [.zero, .zero]
+
     static let countdownDuration: Double = 3.0
+    /// The coin toss plays before the 3-2-1 countdown.
+    static let coinTossDuration: Double = 1.9
+    /// Who won the opening coin toss: the ball starts on their side.
+    private(set) var kickoffSide: Side = .bottom
     static let goalPauseDuration: Double = 1.4
     static let respawnDelay: Double = 0.9
     /// Minimum time between two `paddleHit` events of the same paddle, so a ball
@@ -140,18 +158,20 @@ final class MatchEngine {
         elapsed = 0
         timeRemaining = rules.timeLimit
         lastCountdownTick = 4
-        phase = .countdown(remaining: Self.countdownDuration)
+        kickoffSide = Bool.random(using: &rng) ? .bottom : .top
+        phase = .countdown(remaining: Self.countdownDuration + Self.coinTossDuration)
         paddles = Side.allCases.map(makePaddle)
         frameEnd = paddles.map(\.position)
-        prevDisplacement = [.zero, .zero]
-        prevFrameDt = [0, 0]
+        motion[0].clear()
+        motion[1].clear()
         pendingHit = [-1, -1]
         hitCooldown = [0, 0]
         pendingWall = -1
         pendingPost = false
         postCooldown = 0
+        driven = [false, false]
         balls = []
-        placeBallsForKickoff(conceding: nil)
+        placeBallsForKickoff(conceding: kickoffSide)
     }
 
     private func makePaddle(_ side: Side) -> Paddle {
@@ -176,23 +196,20 @@ final class MatchEngine {
                     radius: ballRadius, speedCap: baseSpeedCap)
     }
 
-    /// Puts balls back on the pitch. As in the original game, after a goal the
-    /// ball is placed on the side of the player who conceded.
-    private func placeBallsForKickoff(conceding: Side?) {
+    /// Puts balls back on the pitch on the side of the player who kicks off:
+    /// the coin-toss winner at the start, the player who conceded after a goal.
+    private func placeBallsForKickoff(conceding: Side) {
+        let toward: Double = conceding == .bottom ? -1 : 1
         if rules.ballCount <= 1 {
             var pos = center
-            if let conceding {
-                pos.y += (conceding == .bottom ? -1 : 1) * height * 0.12
-            } else {
-                // Opening kickoff: a small random offset so nobody waits on a dead ball.
-                pos.y += (Bool.random(using: &rng) ? -1 : 1) * height * 0.04
-            }
+            pos.y += toward * height * 0.12
             balls = [makeBall(at: pos)]
         } else {
+            // Several balls: they all roll gently toward the kicking-off side.
             let n = rules.ballCount
             balls = (0..<n).map { i in
                 let x = width * Double(i + 1) / Double(n + 1)
-                let dir: Double = i % 2 == 0 ? 1 : -1
+                let dir = toward
                 return makeBall(at: Vec2(x, height / 2), velocity: Vec2(0, dir * height * 0.12))
             }
         }
@@ -214,6 +231,7 @@ final class MatchEngine {
 
         case .countdown(let remaining):
             movePaddlesSimple(dt)
+            if predictOnly { return events }
             let left = remaining - dt
             let tick = Int(left.rounded(.up))
             if tick < lastCountdownTick && tick > 0 {
@@ -230,6 +248,7 @@ final class MatchEngine {
 
         case .goalPause(let remaining, let scorer):
             movePaddlesSimple(dt)
+            if predictOnly { return events }
             let left = remaining - dt
             if left <= 0 {
                 placeBallsForKickoff(conceding: scorer.opponent)
@@ -244,8 +263,9 @@ final class MatchEngine {
             break
         }
 
-        elapsed += dt
-        if var t = timeRemaining, !isGoldenGoal {
+        // The joining phone takes the clock from the host.
+        if !predictOnly { elapsed += dt }
+        if !predictOnly, var t = timeRemaining, !isGoldenGoal {
             t -= dt
             timeRemaining = max(t, 0)
             if t <= 0 {
@@ -269,18 +289,30 @@ final class MatchEngine {
         var maxTravel = 0.0
         for i in paddles.indices {
             let p = paddles[i]
+            if driven[i] {
+                // Follows the reported sample; the reported velocity gives the hit power.
+                let move = (p.bounds.clamp(drivenPosition[i]) - p.position).clampedLength(1.5 * p.maxSpeed * dt)
+                let end = p.bounds.clamp(p.position + move)
+                let disp = end - p.position
+                frameStart[i] = p.position
+                frameEnd[i] = end
+                paddles[i].velocity = drivenVelocity[i].clampedLength(config.maxPaddleImpactSpeed * height)
+                motion[i].push(disp, dt)
+                maxTravel = max(maxTravel, disp.length)
+                continue
+            }
             let move = (p.target - p.position).clampedLength(p.maxSpeed * dt)
             let end = p.bounds.clamp(p.position + move)
             let disp = end - p.position
             frameStart[i] = p.position
             frameEnd[i] = end
             // Two-frame average: touches can arrive at a different rate than frames,
-            // which would otherwise make the velocity alternate between 0 and 2x.
-            var v = (disp + prevDisplacement[i]) / (dt + prevFrameDt[i])
+            // which would otherwise make the velocity alternate between 0 and 2x. The finger moves
+            // once per rendered frame, so the window counts in frames, however many ticks one has.
+            motion[i].push(disp, dt)
+            var v = motion[i].average(newest: velocityWindowTicks)
             v = v.clampedLength(config.maxPaddleImpactSpeed * height)
             paddles[i].velocity = v
-            prevDisplacement[i] = disp
-            prevFrameDt[i] = dt
             maxTravel = max(maxTravel, disp.length)
         }
         var maxBallTravel = 0.0
@@ -299,6 +331,13 @@ final class MatchEngine {
             }
             for i in balls.indices where balls[i].isActive {
                 if let scorer = integrate(ballAt: i, dt: h) {
+                    if predictOnly {
+                        // The host decides goals: park the ball in the goal mouth until it says so.
+                        balls[i].velocity = .zero
+                        let limit = 2 * balls[i].radius
+                        balls[i].position.y = balls[i].position.y.clamped(-limit, height + limit)
+                        continue
+                    }
                     flushContactEvents(into: &events)
                     events.append(.goal(scorer: scorer))
                     if handleGoal(scorer: scorer, ballIndex: i, events: &events) { return events }
@@ -311,10 +350,10 @@ final class MatchEngine {
         }
         flushContactEvents(into: &events)
         // Remember how far each paddle really got (it may have been held up by a jammed ball).
-        for i in paddles.indices { prevDisplacement[i] = paddles[i].position - frameStart[i] }
+        for i in paddles.indices { motion[i].replaceNewest(paddles[i].position - frameStart[i]) }
 
         // Respawn balls in continuous-play modes.
-        if rules.continuousPlay && phase == .playing {
+        if rules.continuousPlay && phase == .playing && !predictOnly {
             for i in balls.indices where !balls[i].isActive {
                 balls[i].respawnTimer -= dt
                 if balls[i].respawnTimer <= 0 {
@@ -369,13 +408,22 @@ final class MatchEngine {
     private func movePaddlesSimple(_ dt: Double) {
         for i in paddles.indices {
             let p = paddles[i]
+            if driven[i] {
+                let move = (p.bounds.clamp(drivenPosition[i]) - p.position).clampedLength(1.5 * p.maxSpeed * dt)
+                let newPos = p.bounds.clamp(p.position + move)
+                paddles[i].velocity = drivenVelocity[i].clampedLength(config.maxPaddleImpactSpeed * height)
+                paddles[i].position = newPos
+                frameEnd[i] = newPos
+                motion[i].push(newPos - p.position, dt)
+                continue
+            }
             let move = (p.target - p.position).clampedLength(p.maxSpeed * dt)
             let newPos = p.bounds.clamp(p.position + move)
-            paddles[i].velocity = (newPos - p.position) / dt
+            // The movement of one rendered frame (see `frameTicks`).
+            motion[i].push(newPos - p.position, dt)
+            paddles[i].velocity = motion[i].average(newest: max(1, frameTicks))
             paddles[i].position = newPos
             frameEnd[i] = newPos
-            prevDisplacement[i] = newPos - p.position
-            prevFrameDt[i] = dt
         }
     }
 
@@ -604,13 +652,160 @@ final class MatchEngine {
         }
 
         // Rolling animation.
+        // The joining phone sees the pitch turned by 180 degrees: x is mirrored there, but a turn keeps
+        // the sense of rotation, so its predicted ball must roll the way the host's does.
         let rollSpeed = ball.velocity.length
-        ball.rotation -= rollSpeed / max(r, 1) * dt * (ball.velocity.x >= 0 ? 1 : -1)
+        let rollsForward = predictOnly ? ball.velocity.x <= 0 : ball.velocity.x >= 0
+        ball.rotation -= rollSpeed / max(r, 1) * dt * (rollsForward ? 1 : -1)
 
         balls[i] = ball
 
         if inMouth && ball.position.y < 0 { return .top }
         if inMouth && ball.position.y > height { return .bottom }
         return nil
+    }
+}
+
+/// The last eight ticks of one paddle's movement (displacement and time), newest at `head`.
+/// Fixed size and stored inline: copying it (replays do, 60 times a second) allocates nothing.
+struct PaddleMotion: Sendable {
+    static let capacity = 8
+    private var x = SIMD8<Double>()
+    private var y = SIMD8<Double>()
+    private var t = SIMD8<Double>()
+    private var head = 0
+
+    mutating func clear() { self = PaddleMotion() }
+
+    mutating func push(_ displacement: Vec2, _ dt: Double) {
+        head = (head + 1) & (Self.capacity - 1)
+        x[head] = displacement.x
+        y[head] = displacement.y
+        t[head] = dt
+    }
+
+    /// The newest tick turned out differently than planned (a jammed ball held the paddle up).
+    mutating func replaceNewest(_ displacement: Vec2) {
+        x[head] = displacement.x
+        y[head] = displacement.y
+    }
+
+    /// Mean velocity over the newest `count` ticks (1...8). Ticks that never happened count as nothing.
+    func average(newest count: Int) -> Vec2 {
+        let n = min(max(count, 1), Self.capacity)
+        var sx = 0.0, sy = 0.0, st = 0.0
+        for k in 0..<n {
+            let i = (head - k) & (Self.capacity - 1)
+            sx += x[i]
+            sy += y[i]
+            st += t[i]
+        }
+        return st > 0 ? Vec2(sx / st, sy / st) : .zero
+    }
+}
+
+// MARK: - Nearby play
+
+/// Everything the engine keeps about one paddle, so a replay can put it back untouched.
+struct PaddleMemo: Sendable {
+    fileprivate var paddle: Paddle
+    fileprivate var frameEnd: Vec2
+    fileprivate var motion: PaddleMotion
+    fileprivate var driven: Bool
+    fileprivate var drivenPosition: Vec2
+    fileprivate var drivenVelocity: Vec2
+
+    var position: Vec2 { paddle.position }
+}
+
+extension MatchEngine {
+    /// Until released, the paddle ends each step at `position` (clamped to its bounds) and uses
+    /// `velocity` for impulses.
+    func drivePaddle(_ side: Side, position: Vec2, velocity: Vec2) {
+        let i = side.rawValue
+        driven[i] = true
+        drivenPosition[i] = position
+        drivenVelocity[i] = velocity
+    }
+
+    func releasePaddle(_ side: Side) {
+        driven[side.rawValue] = false
+    }
+
+    /// Teleports a paddle (reconciliation): position, velocity, target = position, per-frame history cleared.
+    func placePaddle(_ side: Side, position: Vec2, velocity: Vec2) {
+        let i = side.rawValue
+        let spot = paddles[i].bounds.clamp(position)
+        paddles[i].position = spot
+        paddles[i].target = spot
+        paddles[i].velocity = velocity
+        frameStart[i] = spot
+        frameEnd[i] = spot
+        motion[i].clear()
+    }
+
+    /// A paddle with its per-frame history, to be put back with `restorePaddle` after a replay.
+    func capturePaddle(_ side: Side) -> PaddleMemo {
+        let i = side.rawValue
+        return PaddleMemo(paddle: paddles[i], frameEnd: frameEnd[i], motion: motion[i], driven: driven[i],
+                          drivenPosition: drivenPosition[i], drivenVelocity: drivenVelocity[i])
+    }
+
+    func restorePaddle(_ memo: PaddleMemo) {
+        let i = memo.paddle.side.rawValue
+        paddles[i] = memo.paddle
+        frameStart[i] = memo.paddle.position
+        frameEnd[i] = memo.frameEnd
+        motion[i] = memo.motion
+        driven[i] = memo.driven
+        drivenPosition[i] = memo.drivenPosition
+        drivenVelocity[i] = memo.drivenVelocity
+    }
+
+    /// Before replaying `seconds` of play: winds the contact cooldowns back by that time. A contact
+    /// that happened inside the replayed span has not happened yet at its start.
+    func rewindContactTimers(by seconds: Double) {
+        guard seconds > 0 else { return }
+        for i in 0..<2 {
+            let rewound = hitCooldown[i] + seconds
+            hitCooldown[i] = rewound > Self.hitEventCooldown ? 0 : rewound
+        }
+        let rewoundPost = postCooldown + seconds
+        postCooldown = rewoundPost > 0.1 ? 0 : rewoundPost
+    }
+
+    /// The joining phone, before the host's first update of a match: no ball yet. Its own kick-off
+    /// toss is not the host's, and a ball drawn from it could show up in the wrong half.
+    func clearBalls() {
+        balls.removeAll(keepingCapacity: true)
+    }
+
+    /// Paddles only, for the time the link is silent.
+    func stepPaddlesOnly(_ dt: Double) {
+        let dt = min(max(dt, 0), 1.0 / 20.0)
+        guard dt > 0 else { return }
+        movePaddlesSimple(dt)
+    }
+
+    /// Replaces everything the host owns (already mirrored into this phone's coordinates).
+    /// Paddles are untouched.
+    func applyAuthoritative(balls remote: [Ball], phase remotePhase: MatchPhase, scores remoteScores: [Int],
+                            timeRemaining remoteClock: Double?, isGoldenGoal golden: Bool, elapsed remoteElapsed: Double) {
+        balls.removeAll(keepingCapacity: true)
+        balls.append(contentsOf: remote)
+        if remoteScores.count == 2 { scores = remoteScores }
+        phase = remotePhase
+        timeRemaining = remoteClock
+        isGoldenGoal = golden
+        elapsed = remoteElapsed
+        pendingHit[0] = -1
+        pendingHit[1] = -1
+        pendingWall = -1
+        pendingPost = false
+    }
+
+    func remoteBall(id: Int, position: Vec2, velocity: Vec2, rotation: Double, isActive: Bool, speedCap: Double) -> Ball {
+        Ball(id: id, position: position, velocity: velocity, radius: ballRadius, rotation: rotation,
+             speedCap: speedCap, isActive: isActive)
     }
 }

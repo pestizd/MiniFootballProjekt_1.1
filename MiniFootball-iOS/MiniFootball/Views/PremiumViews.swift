@@ -183,16 +183,20 @@ struct PaywallView: View {
         ZStack {
             ForEach(Array(heroThemes.enumerated()), id: \.offset) { i, theme in
                 let offset = Double(i - heroIndex % heroThemes.count)
-                let visible = abs(offset) <= 1
-                MatchPreview(theme: theme, home: TeamStyle.presets[(i * 3 + 2) % TeamStyle.presets.count],
-                             away: TeamStyle.presets[(i * 5 + 8) % TeamStyle.presets.count], ball: heroBalls[i])
-                    .frame(width: 150, height: 230)
-                    .shadow(color: theme.palette.accent.color.opacity(offset == 0 ? 0.6 : 0), radius: 24)
-                    .scaleEffect(offset == 0 ? 1 : 0.78)
-                    .rotation3DEffect(.degrees(offset * -28), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
-                    .offset(x: offset * 120)
-                    .opacity(visible ? (offset == 0 ? 1 : 0.55) : 0)
-                    .zIndex(offset == 0 ? 1 : 0)
+                // Only the centre card and its two neighbours exist; the rest would
+                // each keep a hidden animated preview running.
+                if abs(offset) <= 1 {
+                    MatchPreview(theme: theme, home: TeamStyle.presets[(i * 3 + 2) % TeamStyle.presets.count],
+                                 away: TeamStyle.presets[(i * 5 + 8) % TeamStyle.presets.count], ball: heroBalls[i])
+                        .frame(width: 150, height: 230)
+                        .shadow(color: theme.palette.accent.color.opacity(offset == 0 ? 0.6 : 0), radius: 24)
+                        .scaleEffect(offset == 0 ? 1 : 0.78)
+                        .rotation3DEffect(.degrees(offset * -28), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                        .offset(x: offset * 120)
+                        .opacity(offset == 0 ? 1 : 0.55)
+                        .zIndex(offset == 0 ? 1 : 0)
+                        .transition(.opacity)
+                }
             }
         }
         .frame(height: 250)
@@ -210,9 +214,11 @@ struct PaywallView: View {
         VStack(spacing: 12) {
             FeatureRow(symbol: "sportscourt.fill", colors: [.green, .teal],
                        title: "All \(PitchTheme.allCases.count) pitches", text: "Galaxy, Volcano, Synthwave, Arcade and more")
-            FeatureRow(symbol: "sparkles", colors: [Color(red: 0.6, green: 0.3, blue: 1), Color(red: 1, green: 0.35, blue: 0.7)],
+            FeatureRow(symbol: "livephoto", colors: [Color(red: 0.6, green: 0.3, blue: 1), Color(red: 1, green: 0.35, blue: 0.7)],
                        title: "\(PitchTheme.allCases.filter(\.isAnimated).count) animated pitches",
                        text: "Shooting stars, lava embers, falling petals, snow")
+            FeatureRow(symbol: "antenna.radiowaves.left.and.right", colors: [Color(red: 0.35, green: 0.45, blue: 1), .indigo],
+                       title: "Host Nearby matches", text: "Two devices, no internet. Friends join free.")
             FeatureRow(symbol: "soccerball", colors: [.orange, .red],
                        title: "All \(BallStyle.allCases.count) balls", text: "Golden, Fireball, Ice Crystal, Galaxy…")
             FeatureRow(symbol: "tshirt.fill", colors: [.pink, .purple],

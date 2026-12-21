@@ -14,6 +14,7 @@ final class AppSettings {
         var soundOn = true
         var hapticsOn = true
         var trailsOn = true
+        var centreLineFouls = true
         var appearance = AppAppearance.dark
         var hasSeenOnboarding = false
 
@@ -31,6 +32,7 @@ final class AppSettings {
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .soundOn) { soundOn = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .hapticsOn) { hapticsOn = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .trailsOn) { trailsOn = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .centreLineFouls) { centreLineFouls = v }
             if let v = try? c.decodeIfPresent(AppAppearance.self, forKey: .appearance) { appearance = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) { hasSeenOnboarding = v }
         }
@@ -47,8 +49,20 @@ final class AppSettings {
     var soundOn = true { didSet { save() } }
     var hapticsOn = true { didSet { save() } }
     var trailsOn = true { didSet { save() } }
+    /// Two players on one phone: a finger that stays in the other half is whistled (`CentreLineFouls`).
+    var centreLineFouls = true { didSet { save() } }
     var appearance = AppAppearance.dark { didSet { save() } }
     var hasSeenOnboarding = false { didSet { save() } }
+
+    /// Graphics tier. Device-local on purpose: it is NOT part of `Stored`, so it never roams through iCloud
+    /// and `apply(_:)` / `save()` never touch it.
+    var graphics: GraphicsQuality = GraphicsQuality.loadStored() {
+        didSet {
+            guard oldValue != graphics else { return }
+            UserDefaults.standard.set(graphics.rawValue, forKey: GraphicsQuality.storageKey)
+            Graphics.chosen = graphics
+        }
+    }
 
     init() {
         load()
@@ -77,6 +91,7 @@ final class AppSettings {
         soundOn = stored.soundOn
         hapticsOn = stored.hapticsOn
         trailsOn = stored.trailsOn
+        centreLineFouls = stored.centreLineFouls
         appearance = stored.appearance
         hasSeenOnboarding = stored.hasSeenOnboarding
         isLoading = false
@@ -93,6 +108,7 @@ final class AppSettings {
         stored.soundOn = soundOn
         stored.hapticsOn = hapticsOn
         stored.trailsOn = trailsOn
+        stored.centreLineFouls = centreLineFouls
         stored.appearance = appearance
         stored.hasSeenOnboarding = hasSeenOnboarding
         if let data = try? JSONEncoder().encode(stored) {

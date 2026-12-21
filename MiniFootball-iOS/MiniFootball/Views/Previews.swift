@@ -2,35 +2,42 @@ import SwiftUI
 import UIKit
 
 /// Caches the procedurally drawn images used in the menus.
+/// Bounded: the colour pickers can ask for a new kit image on every drag step.
 @MainActor
 enum PreviewImages {
-    private static var cache: [String: UIImage] = [:]
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    private static func cached(_ key: String, make: () -> UIImage) -> UIImage {
+        let nsKey = key as NSString
+        if let image = cache.object(forKey: nsKey) { return image }
+        let image = make()
+        cache.setObject(image, forKey: nsKey)
+        return image
+    }
 
     static func paddle(_ team: TeamStyle, diameter: CGFloat) -> UIImage {
-        let key = "p-\(team.cacheKey)-\(Int(diameter))"
-        if let image = cache[key] { return image }
-        let image = TextureFactory.paddleImage(team: team, diameter: diameter)
-        cache[key] = image
-        return image
+        cached("p-\(team.cacheKey)-\(Int(diameter))") {
+            TextureFactory.paddleImage(team: team, diameter: diameter)
+        }
     }
 
     static func ball(_ style: BallStyle, accent: RGBA, diameter: CGFloat) -> UIImage {
-        let key = "b-\(style.rawValue)-\(accent.cacheKey)-\(Int(diameter))"
-        if let image = cache[key] { return image }
-        let image = TextureFactory.ballImage(style: style, diameter: diameter, accent: accent.uiColor)
-        cache[key] = image
-        return image
+        cached("b-\(style.rawValue)-\(accent.cacheKey)-\(Int(diameter))") {
+            TextureFactory.ballImage(style: style, diameter: diameter, accent: accent.uiColor)
+        }
     }
 
     static func pitch(_ theme: PitchTheme, size: CGSize) -> UIImage {
-        let key = "t-\(theme.rawValue)-\(Int(size.width))x\(Int(size.height))"
-        if let image = cache[key] { return image }
-        let margin = size.height * 0.05
-        let field = CGRect(x: size.width * 0.05, y: margin, width: size.width * 0.9, height: size.height - margin * 2)
-        let geometry = TextureFactory.PitchGeometry(sceneSize: size, field: field, goalWidth: field.width * 0.36)
-        let image = TextureFactory.pitchImage(geometry, palette: theme.palette, theme: theme)
-        cache[key] = image
-        return image
+        cached("t-\(theme.rawValue)-\(Int(size.width))x\(Int(size.height))") {
+            let margin = size.height * 0.05
+            let field = CGRect(x: size.width * 0.05, y: margin, width: size.width * 0.9, height: size.height - margin * 2)
+            let geometry = TextureFactory.PitchGeometry(sceneSize: size, field: field, goalWidth: field.width * 0.36)
+            return TextureFactory.pitchImage(geometry, palette: theme.palette, theme: theme)
+        }
     }
 }
 
@@ -55,6 +62,8 @@ struct BallView: View {
     var spinning = false
     @State private var angle: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // Optional: a missing object must never trap (the splash and previews have their own hosts).
+    @Environment(AppSettings.self) private var settings: AppSettings?
 
     // Explicit init: the private `@State` would otherwise make the memberwise
     // initializer file-private.
@@ -66,6 +75,10 @@ struct BallView: View {
     }
 
     var body: some View {
+        // Reading the setting makes the view follow a tier change made in Settings.
+        let _ = settings?.graphics
+        // LOW keeps its menus still: no spinning preview ball.
+        let animated = Graphics.menu.menuOverlays
         Image(uiImage: PreviewImages.ball(style, accent: accent, diameter: size))
             .resizable()
             .interpolation(style == .pixel ? .none : .high)
@@ -74,8 +87,20 @@ struct BallView: View {
             .shadow(color: (style == .glow || style == .fire) ? style.trailColor.color.opacity(0.8) : .black.opacity(0.3),
                     radius: size * 0.2)
             .onAppear {
-                guard spinning, !reduceMotion else { return }
+                guard spinning, !reduceMotion, animated else { return }
                 withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { angle = 360 }
+            }
+            .onChange(of: animated) { _, now in
+                guard spinning, !reduceMotion else { return }
+                // Back to rest without animation first: that also ends a spin that is running.
+                var still = Transaction(animation: nil)
+                still.disablesAnimations = true
+                withTransaction(still) { angle = 0 }
+                guard now else { return }
+                // Next run-loop pass, so the reset above is committed before the spin starts again.
+                DispatchQueue.main.async {
+                    withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { angle = 360 }
+                }
             }
     }
 }

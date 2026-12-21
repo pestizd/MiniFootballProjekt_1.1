@@ -55,7 +55,9 @@ struct SplashView: View {
     }
 
     private var content: some View {
-        ZStack {
+        // LOW graphics tier: no live blurs (the scale and fade carry the motion).
+        let blurs = Graphics.menu.menuBlur
+        return ZStack {
             LinearGradient(colors: [Color(red: 0.09, green: 0.78, blue: 0.5), Color(red: 0.03, green: 0.36, blue: 0.4),
                                     Color(red: 0.04, green: 0.08, blue: 0.2)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -99,7 +101,7 @@ struct SplashView: View {
                         .rotationEffect(.degrees(ballSpin))
                         .shadow(color: .black.opacity(0.3), radius: 12, y: 8)
                         .scaleEffect(ballScale)
-                        .blur(radius: struck ? 3 : 0)
+                        .blur(radius: struck && blurs ? 3 : 0)
                         .opacity(ballOpacity)
                         .offset(x: ballX)
 
@@ -133,7 +135,7 @@ struct SplashView: View {
                 .scaleEffect(textGone ? 1.15 : (titleIn ? 1 : 0.92))
                 .offset(y: titleIn ? 0 : 16)
                 .opacity(titleIn && !textGone ? 1 : 0)
-                .blur(radius: textGone ? 8 : (titleIn ? 0 : 6))
+                .blur(radius: blurs ? (textGone ? 8 : (titleIn ? 0 : 6)) : 0)
                 .padding(.top, 24)
                 Spacer()
                 Spacer()

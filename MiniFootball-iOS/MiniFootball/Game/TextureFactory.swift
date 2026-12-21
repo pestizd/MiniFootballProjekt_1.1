@@ -7,18 +7,28 @@ enum TextureFactory {
 
     // MARK: - Pitch
 
-    struct PitchGeometry {
+    struct PitchGeometry: Sendable {
         var sceneSize: CGSize
         /// Playing area in UIKit (top-left origin) coordinates.
         var field: CGRect
         var goalWidth: CGFloat
     }
 
-    static func pitchImage(_ g: PitchGeometry, palette p: PitchPalette, theme: PitchTheme) -> UIImage {
+    /// The pitch as one opaque bitmap.
+    ///
+    /// With the default `detail` and `scale` this draws exactly the classic
+    /// (MEDIUM) pitch. `.reduced` (LOW) leaves out the vignette, the line glow
+    /// and the fine surface speckles; `scale` overrides the bitmap's scale
+    /// factor (LOW cap, and the low-resolution placeholder shown while the
+    /// full pitch is drawn off the main thread). Only value types and
+    /// `UIGraphicsImageRenderer` are used, so it is safe on any thread.
+    static func pitchImage(_ g: PitchGeometry, palette p: PitchPalette, theme: PitchTheme,
+                           detail: PitchDetail = .classic, scale: CGFloat? = nil) -> UIImage {
         // The whole canvas is painted, so an opaque bitmap is used: it is
         // cheaper to create and lets the scene draw the pitch without blending.
         let format = UIGraphicsImageRendererFormat.preferred()
         format.opaque = true
+        if let scale { format.scale = scale }
         let renderer = UIGraphicsImageRenderer(size: g.sceneSize, format: format)
         return renderer.image { ctx in
             let c = ctx.cgContext
@@ -27,7 +37,7 @@ enum TextureFactory {
             // Surround.
             c.setFillColor(p.surround.uiColor.cgColor)
             c.fill(CGRect(origin: .zero, size: g.sceneSize))
-            if theme != .original {
+            if theme != .original && detail == .classic {
                 let vignette = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                           colors: [UIColor.white.withAlphaComponent(0.06).cgColor,
                                                    UIColor.black.withAlphaComponent(0.35).cgColor] as CFArray,
@@ -38,12 +48,8 @@ enum TextureFactory {
             }
 
             // Goals (drawn first so the pitch edge overlaps them).
-            let lineWidth = max(2, f.width * 0.011)
-            let depth = min(f.minY - 4, 26)
-            let goalX = f.midX - g.goalWidth / 2
-            let topGoal = CGRect(x: goalX, y: f.minY - depth, width: g.goalWidth, height: depth + lineWidth)
-            let bottomGoal = CGRect(x: goalX, y: f.maxY - lineWidth, width: g.goalWidth, height: depth + lineWidth)
-            for goal in [topGoal, bottomGoal] {
+            let lineWidth = markingLineWidth(g)
+            for goal in goalRects(g, lineWidth: lineWidth) {
                 c.setFillColor(UIColor.black.withAlphaComponent(0.35).cgColor)
                 c.fill(goal)
                 drawNet(in: goal, context: c, color: p.line.uiColor.withAlphaComponent(0.35))
@@ -53,7 +59,7 @@ enum TextureFactory {
             }
 
             // Turf.
-            let corner = theme == .original ? 0 : f.width * 0.05
+            let corner = turfCornerRadius(g, theme: theme)
             let turf = UIBezierPath(roundedRect: f, cornerRadius: corner)
             c.saveGState()
             turf.addClip()
@@ -66,12 +72,60 @@ enum TextureFactory {
                     c.fill(CGRect(x: f.minX, y: f.minY + CGFloat(i) * band, width: f.width, height: band))
                 }
             }
-            drawSurfaceDetail(theme: theme, palette: p, field: f, context: c)
+            drawSurfaceDetail(theme: theme, palette: p, field: f, context: c, detail: detail)
             c.restoreGState()
 
             // Markings.
+            drawMarkings(g, palette: p, theme: theme, context: c, glow: p.glow && detail == .classic)
+        }
+    }
+
+    /// Only the line markings and the goal frames on a transparent bitmap, with
+    /// no glow. HIGH draws it additively over the pitch on glowing themes, so
+    /// the lines go above 1.0 and feed the bloom.
+    static func pitchLinesImage(_ g: PitchGeometry, palette p: PitchPalette, theme: PitchTheme) -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: g.sceneSize)
+        return renderer.image { ctx in
+            let c = ctx.cgContext
+            let lineWidth = markingLineWidth(g)
+            c.setStrokeColor(p.line.uiColor.cgColor)
+            c.setLineWidth(lineWidth)
+            for goal in goalRects(g, lineWidth: lineWidth) {
+                c.stroke(goal.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
+            }
+            drawMarkings(g, palette: p, theme: theme, context: c, glow: false)
+        }
+    }
+
+    // Geometry shared by `pitchImage` and `pitchLinesImage`, so the two can never drift apart.
+
+    private static func markingLineWidth(_ g: PitchGeometry) -> CGFloat {
+        max(2, g.field.width * 0.011)
+    }
+
+    private static func turfCornerRadius(_ g: PitchGeometry, theme: PitchTheme) -> CGFloat {
+        theme == .original ? 0 : g.field.width * 0.05
+    }
+
+    /// Top and bottom goal mouths (UIKit coordinates).
+    private static func goalRects(_ g: PitchGeometry, lineWidth: CGFloat) -> [CGRect] {
+        let f = g.field
+        let depth = min(f.minY - 2, PitchLayout.goalDepth + 2)
+        let goalX = f.midX - g.goalWidth / 2
+        let topGoal = CGRect(x: goalX, y: f.minY - depth, width: g.goalWidth, height: depth + lineWidth)
+        let bottomGoal = CGRect(x: goalX, y: f.maxY - lineWidth, width: g.goalWidth, height: depth + lineWidth)
+        return [topGoal, bottomGoal]
+    }
+
+    /// Touchline, halfway line, centre circle, penalty areas and corner arcs.
+    private static func drawMarkings(_ g: PitchGeometry, palette p: PitchPalette, theme: PitchTheme,
+                                     context c: CGContext, glow: Bool) {
+        let f = g.field
+        let lineWidth = markingLineWidth(g)
+        let corner = turfCornerRadius(g, theme: theme)
+        do {
             c.saveGState()
-            if p.glow {
+            if glow {
                 c.setShadow(offset: .zero, blur: lineWidth * 4, color: p.line.uiColor.cgColor)
             }
             c.setStrokeColor(p.line.uiColor.cgColor)
@@ -150,7 +204,9 @@ enum TextureFactory {
         c.restoreGState()
     }
 
-    private static func drawSurfaceDetail(theme: PitchTheme, palette p: PitchPalette, field f: CGRect, context c: CGContext) {
+    private static func drawSurfaceDetail(theme: PitchTheme, palette p: PitchPalette, field f: CGRect, context c: CGContext,
+                                          detail: PitchDetail = .classic) {
+        let fine = detail == .classic
         switch theme {
         case .synthwave:
             c.setStrokeColor(p.line.uiColor.withAlphaComponent(0.12).cgColor)
@@ -180,6 +236,7 @@ enum TextureFactory {
                 c.fill(CGRect(x: f.minX, y: f.minY + f.height * fy - 3, width: f.width, height: 6))
             }
         case .beach:
+            guard fine else { break }
             var gen = SeededGenerator(seed: 11)
             for _ in 0..<900 {
                 let x = f.minX + CGFloat.random(in: 0...f.width, using: &gen)
@@ -209,7 +266,7 @@ enum TextureFactory {
                        CGPoint(x: f.maxX - f.width * 0.2, y: f.maxY - f.height * 0.25)] {
                 c.drawRadialGradient(nebula, startCenter: pt, startRadius: 0, endCenter: pt, endRadius: f.width * 0.7, options: [])
             }
-            for _ in 0..<160 {
+            for _ in 0..<(fine ? 160 : 0) {
                 let x = f.minX + CGFloat.random(in: 0...f.width, using: &gen)
                 let y = f.minY + CGFloat.random(in: 0...f.height, using: &gen)
                 let r = CGFloat.random(in: 0.4...1.6, using: &gen)
@@ -239,6 +296,7 @@ enum TextureFactory {
                 c.strokePath()
             }
         case .sakura:
+            guard fine else { break }
             var gen = SeededGenerator(seed: 17)
             for _ in 0..<70 {
                 let x = f.minX + CGFloat.random(in: 0...f.width, using: &gen)
@@ -263,7 +321,7 @@ enum TextureFactory {
             c.strokePath()
             // Scanlines.
             c.setFillColor(UIColor.black.withAlphaComponent(0.18).cgColor)
-            var sy = f.minY
+            var sy = fine ? f.minY : f.maxY
             while sy < f.maxY { c.fill(CGRect(x: f.minX, y: sy, width: f.width, height: 1)); sy += 3 }
         }
     }
@@ -552,6 +610,18 @@ enum TextureFactory {
             let center = CGPoint(x: diameter / 2, y: diameter / 2)
             ctx.cgContext.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center,
                                              endRadius: diameter / 2, options: [])
+        }
+    }
+
+    /// A white strip that fades out from its top edge: the centre-line warning band (tinted at runtime).
+    static func fadeStrip(height: CGFloat = 46) -> UIImage {
+        let size = CGSize(width: 4, height: height)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [UIColor.white.withAlphaComponent(0.7).cgColor,
+                                              UIColor.white.withAlphaComponent(0).cgColor] as CFArray,
+                                     locations: [0, 1]) else { return }
+            ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: height), options: [])
         }
     }
 

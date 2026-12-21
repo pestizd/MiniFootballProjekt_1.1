@@ -115,7 +115,7 @@ struct TeamEditor: View {
                     }
                 }
 
-                SectionLabel(title: "Presets", symbol: "sparkles")
+                SectionLabel(title: "Presets", symbol: "tshirt.fill")
                 ScrollView(.horizontal) {
                     HStack(spacing: 12) {
                         ForEach(TeamStyle.presets, id: \.name) { preset in
@@ -294,8 +294,12 @@ struct ThemeGrid: View {
                                     .stroke(selected ? theme.palette.accent.color : .clear, lineWidth: 3)
                             }
                             .overlay {
-                                PitchAnimationOverlay(theme: theme)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                // Only the chosen pitch plays its live effect (none on LOW:
+                                // the overlay does not mount there).
+                                if selected {
+                                    PitchAnimationOverlay(theme: theme)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                }
                             }
                             .overlay { if locked { LockedVeil(cornerRadius: 16) } }
                             .overlay(alignment: .topLeading) {

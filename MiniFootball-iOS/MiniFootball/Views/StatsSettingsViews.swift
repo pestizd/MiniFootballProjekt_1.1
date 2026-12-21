@@ -159,7 +159,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 18) {
                     premiumCard
-                    #if DEBUG
+                    #if DEBUG || TESTER_SWITCH
                     debugCard
                     #endif
 
@@ -171,6 +171,33 @@ struct SettingsView: View {
                             SettingToggle(title: "Haptics", symbol: "iphone.radiowaves.left.and.right", isOn: $settings.hapticsOn)
                             Divider().opacity(0.4)
                             SettingToggle(title: "Ball trails", symbol: "wind", isOn: $settings.trailsOn)
+                            Divider().opacity(0.4)
+                            VStack(alignment: .leading, spacing: 6) {
+                                SettingToggle(title: "Centre line fouls", symbol: "hand.raised.slash.fill",
+                                              isOn: $settings.centreLineFouls)
+                                Text("Two players on one phone: keep your finger out of the other half, or your player is frozen for a moment.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel(title: "Graphics", symbol: "dial.high.fill")
+                            GlassChipPicker(items: GraphicsQuality.allCases, selection: $settings.graphics,
+                                            tint: settings.theme.palette.accent.color) { quality in
+                                Text(quality.title)
+                            }
+                            Text(settings.graphics.caption)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if settings.graphics == .high && Graphics.postFXDisabledForSession {
+                                Text("High is resting until you reopen the app. Playing in Medium for now.")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
                     }
 
@@ -209,7 +236,7 @@ struct SettingsView: View {
                             SectionLabel(title: "About", symbol: "info.circle.fill")
                             Text("Air Football")
                                 .font(.headline)
-                            Text("Reimagined for iOS from the original Unity game (2020). Two players, one phone, one ball — or three, in Chaos mode.")
+                            Text("The original game was made by Pesti in 2020. This is its iOS remake: two players, one phone, one ball — or three, in Chaos mode.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             Text("Sound effects: Dustyroom Casual Game Sounds (CC0).")
@@ -296,12 +323,12 @@ struct SettingsView: View {
         }
     }
 
-    #if DEBUG
+    #if DEBUG || TESTER_SWITCH
     private var debugCard: some View {
         @Bindable var premium = premium
         return GlassCard {
             VStack(alignment: .leading, spacing: 10) {
-                SectionLabel(title: "Developer · debug builds only", symbol: "hammer.fill")
+                SectionLabel(title: "Developer · test builds only", symbol: "hammer.fill")
                 Toggle(isOn: Binding(get: { premium.debugUnlocked }, set: { newValue in
                     premium.debugUnlocked = newValue
                     if !premium.isUnlocked { settings.enforceFree() }

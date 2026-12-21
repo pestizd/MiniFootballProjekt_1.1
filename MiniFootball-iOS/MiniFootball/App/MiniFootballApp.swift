@@ -15,7 +15,7 @@ struct MiniFootballApp: App {
                 RootView()
                     // The home screen settles into place as the splash opens.
                     .scaleEffect(homeRevealed ? 1 : 1.12)
-                    .blur(radius: homeRevealed ? 0 : 12)
+                    .blur(radius: homeRevealed || !Graphics.menu.menuBlur ? 0 : 12)
                     .opacity(homeRevealed ? 1 : 0.4)
                 if showSplash {
                     SplashView(onReveal: {
@@ -32,7 +32,23 @@ struct MiniFootballApp: App {
                 .environment(premium)
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(settings.theme.palette.accent.color)
-                .onAppear { applyFeedbackSettings() }
+                .onAppear {
+                    // Graphics: read the crash sentinel, then start building the Metal
+                    // chain in the background so the first HIGH match finds it ready.
+                    Graphics.bootstrap()
+                    if settings.graphics == .high { PostFX.shared.prewarm() }
+                    #if DEBUG
+                    if QA.flag("-qaTextureHashes") { TextureFactory.debugPrintHashes() }
+                    // `-qaNetSelfTest` is a launch check; without this it would only run once the
+                    // Nearby lobby creates its channel.
+                    NetSelfTest.runIfRequested()
+                    CentreLineFoulsSelfTest.runIfRequested()
+                    #endif
+                    applyFeedbackSettings()
+                }
+                .onChange(of: settings.graphics) {
+                    if settings.graphics == .high { PostFX.shared.prewarm() }
+                }
                 .onChange(of: settings.soundOn) { applyFeedbackSettings() }
                 .onChange(of: settings.hapticsOn) { applyFeedbackSettings() }
                 .onAppear {
@@ -62,8 +78,13 @@ final class GameRouter {
     @ObservationIgnored weak var premium: PremiumStore?
 
     func startMatch(settings: AppSettings, stats: StatsStore) {
-        let setup = settings.setup
         guard match == nil else { return }
+        var chosen = settings.setup
+        #if DEBUG
+        // `-qaFoulDemo` shows the centre-line foul, which only exists with two players on one phone.
+        if QA.foulDemoSide != nil { chosen.opponent = .local }
+        #endif
+        let setup = chosen
         var home = settings.homeTeam.withValidName(fallback: "Home")
         var away = settings.awayTeam.withValidName(fallback: "Away")
         var theme = settings.theme
@@ -76,7 +97,26 @@ final class GameRouter {
             if !ball.isFree { ball = .classic }
         }
         let controller = MatchController(setup: setup, home: home, away: away,
-                                         theme: theme, ballStyle: ball, trailsOn: settings.trailsOn)
+                                         theme: theme, ballStyle: ball, trailsOn: settings.trailsOn,
+                                         centreLineFouls: settings.centreLineFouls)
+        controller.onFinished = { [weak stats] home, away, homeWon in
+            stats?.log(setup: setup, homeScore: home, awayScore: away, homeWon: homeWon)
+        }
+        Haptics.shared.tick()
+        match = controller
+    }
+
+    /// Starts a match with a phone found in the Nearby lobby.
+    func startNearbyMatch(_ start: NetStart, link: NearbyService, settings: AppSettings, stats: StatsStore) {
+        guard match == nil else { return }
+        var setup = start.setup
+        setup.opponent = .local
+        let host = link.isHost
+        let controller = MatchController(setup: setup,
+                                         home: host ? start.hostTeam : start.guestTeam,
+                                         away: host ? start.guestTeam : start.hostTeam,
+                                         theme: start.theme, ballStyle: start.ball, trailsOn: settings.trailsOn)
+        controller.attach(link: link, role: host ? .host : .guest)
         controller.onFinished = { [weak stats] home, away, homeWon in
             stats?.log(setup: setup, homeScore: home, awayScore: away, homeWon: homeWon)
         }
@@ -85,6 +125,7 @@ final class GameRouter {
     }
 
     func endMatch(openSetup: Bool = false) {
+        match?.leave()
         match = nil
         if openSetup && path.last != .setup { path = [.setup] }
     }
@@ -125,6 +166,33 @@ enum QA {
         ProcessInfo.processInfo.arguments.contains("-qaNoSplash")
         #else
         false
+        #endif
+    }
+
+    static func flag(_ name: String) -> Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains(name)
+        #else
+        false
+        #endif
+    }
+    /// Opens the Nearby lobby at launch.
+    static var openNearby: Bool { flag("-qaNearby") }
+    /// Lobby invites the first player found and accepts invitations.
+    static var nearbyAuto: Bool { flag("-qaNearbyAuto") }
+    /// Both nearby players are driven by the CPU (end-to-end test). With `-qaMatch` (a CPU match),
+    /// a second bot plays the player's paddle, so the match runs by itself.
+    static var bots: Bool { flag("-qaBots") }
+    /// `-qaFoulDemo [top]`: `-qaMatch` starts a two-player match in which this side's finger crosses
+    /// the centre line by itself and stays there (bottom unless `top` follows), to show the foul.
+    /// With "Centre line fouls" switched off nothing happens, as in a real match.
+    static var foulDemoSide: Side? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-qaFoulDemo") else { return nil }
+        return i + 1 < args.count && args[i + 1] == "top" ? .top : .bottom
+        #else
+        nil
         #endif
     }
 
