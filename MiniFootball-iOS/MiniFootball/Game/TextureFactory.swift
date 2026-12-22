@@ -151,9 +151,10 @@ enum TextureFactory {
             let spot = lineWidth * 1.6
             c.fillEllipse(in: CGRect(x: f.midX - spot, y: f.midY - spot, width: spot * 2, height: spot * 2))
 
-            // Penalty areas at both ends.
-            let boxW = min(f.width * 0.72, g.goalWidth * 2.1)
-            let boxH = f.height * 0.13
+            // Penalty areas at both ends (the goal-area rule judges this same box: `MatchEngine.penaltyArea`).
+            let boxW = min(f.width * CGFloat(MatchEngine.penaltyAreaMaxWidth),
+                           g.goalWidth * CGFloat(MatchEngine.penaltyAreaGoalWidths))
+            let boxH = f.height * CGFloat(MatchEngine.penaltyAreaDepth)
             let sixW = g.goalWidth * 1.35
             let sixH = f.height * 0.05
             for top in [true, false] {

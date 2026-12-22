@@ -180,6 +180,15 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                            Divider().opacity(0.4)
+                            VStack(alignment: .leading, spacing: 6) {
+                                SettingToggle(title: "No goal camping", symbol: "arrow.down.right.and.arrow.up.left",
+                                              isOn: $settings.goalCamping)
+                                Text("Stay in your own penalty area for 3 seconds and your player shrinks by 40%. Step out to grow back. In Nearby matches the host's setting counts.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
 

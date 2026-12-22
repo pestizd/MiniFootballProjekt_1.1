@@ -44,6 +44,11 @@ final class AIController {
     private var shotJitter: Double = 0
     /// Safety net: how long a slow ball has sat in our half without us playing it.
     private var idleBallTime: Double = 0
+    /// The goal-area rule's count for this side, 0...1 (`GoalCamping.pressure`). The match sets it
+    /// every tick; it stays 0 when the rule is off.
+    var campPressure: Double = 0
+    /// Guarding from the edge of the penalty area instead of inside it, until the count has drained.
+    private var steppingUp = false
     private static let jabTime = 0.26
     private static let retreatTime = 0.4
 
@@ -65,6 +70,9 @@ final class AIController {
         engine.setPaddleSpeed(profile.maxSpeed * 1.15, for: side)
         let paddle = engine.paddle(side)
         if hand == nil { hand = paddle.position }
+        // The goal-area rule: well before the warning, guard from the edge of the box until the
+        // count has drained, like a person who knows the rule.
+        if campPressure > 0.4 { steppingUp = true } else if campPressure < 0.1 { steppingUp = false }
 
         reactionTimer -= dt
         aimTimer -= dt
@@ -353,7 +361,18 @@ final class AIController {
         let limit = engine.goalWidth * 0.5 + paddle.radius * 0.5
         target.x = target.x.clamped(engine.width / 2 - limit, engine.width / 2 + limit)
         if side == .top { target.y = min(target.y, paddle.home.y) } else { target.y = max(target.y, paddle.home.y) }
-        return target
+        return outsideAreaIfSteppingUp(target, engine: engine)
+    }
+
+    /// While stepping up (goal-area rule), a defending spot inside the own penalty area moves out
+    /// to just past its front line.
+    private func outsideAreaIfSteppingUp(_ point: Vec2, engine: MatchEngine) -> Vec2 {
+        guard steppingUp else { return point }
+        let area = engine.penaltyArea(of: side)
+        let margin = engine.paddleRadius * 0.25
+        var p = point
+        if side == .bottom { p.y = max(p.y, area.maxY + margin) } else { p.y = min(p.y, area.minY - margin) }
+        return p
     }
 
     /// Get onto the ball's path between it and our goal.
@@ -372,7 +391,7 @@ final class AIController {
         let limit = engine.goalWidth * 0.5 + paddle.radius
         x = x.clamped(engine.width / 2 - limit, engine.width / 2 + limit)
         let goalSide = (ball.position.y - paddle.position.y) * toOwn > -paddle.radius * 0.2
-        let target = Vec2(x, lineY)
+        let target = outsideAreaIfSteppingUp(Vec2(x, lineY), engine: engine)
         if goalSide {
             // The ball is already between us and the goal: race back without touching it.
             // Steer around where the ball will be as we pass it, never into its back:

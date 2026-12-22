@@ -1,13 +1,14 @@
 import Foundation
 
-// Real-time packets of a Nearby match (protocol version 2). Binary, little-endian, sent unreliably.
+// Real-time packets of a Nearby match (protocol version 3). Binary, little-endian, sent unreliably.
 // Everything is in the HOST's coordinates, normalised to the pitch: x and y are 0...1 across the
 // pitch width / height (a ball inside a goal mouth is slightly below 0 or above 1); velocities are
 // pitch-widths per second (x) and pitch-heights per second (y). The guest mirrors on send and on
 // receive: x' = 1 - x, y' = 1 - y, v' = -v, rotation' = rotation + pi, sides swapped.
 
 enum NetProtocolVersion {
-    static let current = 2
+    /// 3: snapshots carry the goal-area rule (sizes, warnings, shrinks).
+    static let current = 3
 }
 
 enum NetPacketType: UInt8 {
@@ -86,7 +87,7 @@ struct NetEventRecord: Equatable, Sendable {
     }
 }
 
-/// Host -> guest, 60 times a second. 51 bytes with one ball and no events, 109 at most.
+/// Host -> guest, 60 times a second. 54 bytes with one ball and no events, 112 at most.
 struct NetSnapshotPacket: Sendable {
     /// Match number (wraps). Packets from another epoch are dropped.
     var epoch: UInt8 = 0
@@ -123,6 +124,14 @@ struct NetSnapshotPacket: Sendable {
     /// The guest's paddle as the host has it.
     var guestX: Float = 0.5
     var guestY: Float = 0.5
+    /// The goal-area rule (protocol 3): each paddle's size as a fraction of the full radius, and
+    /// whether its penalty area warns it or it is shrunk.
+    var hostScale: Float = 1
+    var guestScale: Float = 1
+    var hostCampWarning = false
+    var hostShrunk = false
+    var guestCampWarning = false
+    var guestShrunk = false
     /// At most 3.
     var balls: [NetBallState] = []
     /// At most 8, oldest first.
@@ -185,7 +194,7 @@ enum NetTuning {
 enum NetWire {
     static let helloSize = 7
     static let heartbeatSize = 2
-    static let snapshotHeaderSize = 38
+    static let snapshotHeaderSize = 41
     static let ballSize = 13
     static let eventSize = 4
     static let inputHeaderSize = 14
@@ -230,6 +239,13 @@ enum NetWire {
     /// Seconds as milliseconds (0 ... 65.5 s).
     static func millis(_ seconds: Float) -> UInt16 { clampedUInt16(seconds * 1000) }
     static func millis(_ q: UInt16) -> Float { Float(q) / 1000 }
+
+    /// Paddle size: 1 / 200 of the full radius (range 0 ... 1.275).
+    static func scale(_ s: Float) -> UInt8 {
+        guard s.isFinite else { return 200 }
+        return UInt8(min(max((s * 200).rounded(), 0), 255))
+    }
+    static func scale(_ q: UInt8) -> Float { Float(q) / 200 }
 
     /// Seconds as tenths (0 ... 6553 s).
     static func tenths(_ seconds: Float) -> UInt16 { clampedUInt16(seconds * 10) }
@@ -356,6 +372,14 @@ extension NetSnapshotPacket {
         hostPaddle.encode(into: &data)
         data.appendLE(NetWire.position(guestX))
         data.appendLE(NetWire.position(guestY))
+        var camp: UInt8 = 0
+        if hostCampWarning { camp |= 0x01 }
+        if hostShrunk { camp |= 0x02 }
+        if guestCampWarning { camp |= 0x04 }
+        if guestShrunk { camp |= 0x08 }
+        data.append(camp)
+        data.append(NetWire.scale(hostScale))
+        data.append(NetWire.scale(guestScale))
         for ball in balls.prefix(ballCount) {
             data.append((ball.id & 0x7F) | (ball.active ? 0x80 : 0))
             data.appendLE(NetWire.position(ball.x))
@@ -409,6 +433,13 @@ extension NetSnapshotPacket {
             p.hostPaddle = NetPaddleSample(&r)
             p.guestX = NetWire.position(r.i16())
             p.guestY = NetWire.position(r.i16())
+            let camp = r.u8()
+            p.hostCampWarning = camp & 0x01 != 0
+            p.hostShrunk = camp & 0x02 != 0
+            p.guestCampWarning = camp & 0x04 != 0
+            p.guestShrunk = camp & 0x08 != 0
+            p.hostScale = NetWire.scale(r.u8())
+            p.guestScale = NetWire.scale(r.u8())
             p.balls.reserveCapacity(ballCount)
             for _ in 0..<ballCount {
                 let head = r.u8()
@@ -523,6 +554,8 @@ enum NetSelfTest {
         snap.phaseValue = 1.234; snap.clock = 179.9; snap.s0 = 7; snap.s1 = 250
         snap.hostPaddle = NetPaddleSample(x: 0.123, y: 0.987, vx: -3.21, vy: 4.5)
         snap.guestX = 0.777; snap.guestY = 0.031
+        snap.hostScale = 0.6; snap.guestScale = 0.835
+        snap.hostCampWarning = true; snap.hostShrunk = true; snap.guestCampWarning = true; snap.guestShrunk = true
         snap.balls = [
             NetBallState(id: 0, active: true, x: 0.5, y: -0.021, vx: 1.9, vy: -1.9, rotation: 12.5, speedCap: 1.9),
             NetBallState(id: 127, active: false, x: 0.999, y: 1.03, vx: -15.9, vy: 15.9, rotation: -7.25, speedCap: 3.3),
@@ -536,7 +569,7 @@ enum NetSelfTest {
 
         var buffer = Data()
         snap.encode(into: &buffer)
-        check(buffer.count == NetWire.maxPacketSize && buffer.count == 109, "snapshot size \(buffer.count)")
+        check(buffer.count == NetWire.maxPacketSize && buffer.count == 112, "snapshot size \(buffer.count)")
         if let back = NetSnapshotPacket.decode(buffer) {
             check(back.epoch == snap.epoch && back.seq == snap.seq && back.hostTick == snap.hostTick
                   && back.ackSeq == snap.ackSeq && back.echoTime == snap.echoTime && back.echoHold == snap.echoHold,
@@ -547,6 +580,9 @@ enum NetSelfTest {
                   && back.s0 == 7 && back.s1 == 250, "snapshot phase / clock / score")
             check(sameSample(back.hostPaddle, snap.hostPaddle) && near(back.guestX, snap.guestX, posTol)
                   && near(back.guestY, snap.guestY, posTol), "snapshot paddles")
+            check(near(back.hostScale, 0.6, 0.0026) && near(back.guestScale, 0.835, 0.0026)
+                  && back.hostCampWarning && back.hostShrunk && back.guestCampWarning && back.guestShrunk,
+                  "snapshot goal-area rule")
             check(back.balls.count == 3, "snapshot ball count")
             for (a, b) in zip(back.balls, snap.balls) {
                 let turn = 2 * Float.pi
@@ -567,8 +603,11 @@ enum NetSelfTest {
         var small = NetSnapshotPacket()
         small.balls = [NetBallState()]
         small.encode(into: &buffer)
-        check(buffer.count == 51, "small snapshot size \(buffer.count)")
+        check(buffer.count == 54, "small snapshot size \(buffer.count)")
         check(NetSnapshotPacket.decode(buffer)?.clock == nil, "small snapshot clock")
+        let plain = NetSnapshotPacket.decode(buffer)
+        check(plain?.hostScale == 1 && plain?.guestScale == 1 && plain?.hostShrunk == false
+              && plain?.guestCampWarning == false, "small snapshot goal-area rule")
 
         // A sliced buffer (non-zero start index) must decode the same.
         var padded = Data([0xAA, 0xBB, 0xCC])
@@ -577,18 +616,18 @@ enum NetSelfTest {
 
         // Out-of-range values clamp instead of trapping.
         var wild = NetSnapshotPacket()
-        wild.phaseValue = .infinity; wild.clock = -5; wild.guestX = .nan
+        wild.phaseValue = .infinity; wild.clock = -5; wild.guestX = .nan; wild.hostScale = .nan; wild.guestScale = 9
         wild.hostPaddle = NetPaddleSample(x: 1e9, y: -1e9, vx: .infinity, vy: -.infinity)
         wild.balls = Array(repeating: NetBallState(rotation: .nan, speedCap: 1e9), count: 5)
         wild.events = (0..<12).map { NetEventRecord(id: UInt8($0), kind: 3, a: 0, b: 0) }
         wild.encode(into: &buffer)
         let wildBack = NetSnapshotPacket.decode(buffer)
-        check(wildBack?.balls.count == 3 && wildBack?.events.count == 8 && wildBack?.events.last?.id == 11,
-              "snapshot clamping")
+        check(wildBack?.balls.count == 3 && wildBack?.events.count == 8 && wildBack?.events.last?.id == 11
+              && wildBack?.hostScale == 1 && wildBack?.guestScale == 1.275, "snapshot clamping")
 
         // Rejections.
         snap.encode(into: &buffer)
-        check(NetSnapshotPacket.decode(buffer.prefix(108)) == nil, "short snapshot accepted")
+        check(NetSnapshotPacket.decode(buffer.prefix(111)) == nil, "short snapshot accepted")
         check(NetSnapshotPacket.decode(buffer.prefix(20)) == nil, "truncated snapshot accepted")
         var wrong = buffer
         wrong[wrong.startIndex] = NetPacketType.input.rawValue

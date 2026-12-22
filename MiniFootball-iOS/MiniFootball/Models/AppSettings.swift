@@ -15,6 +15,7 @@ final class AppSettings {
         var hapticsOn = true
         var trailsOn = true
         var centreLineFouls = true
+        var goalCamping = true
         var appearance = AppAppearance.dark
         var hasSeenOnboarding = false
 
@@ -33,6 +34,7 @@ final class AppSettings {
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .hapticsOn) { hapticsOn = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .trailsOn) { trailsOn = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .centreLineFouls) { centreLineFouls = v }
+            if let v = try? c.decodeIfPresent(Bool.self, forKey: .goalCamping) { goalCamping = v }
             if let v = try? c.decodeIfPresent(AppAppearance.self, forKey: .appearance) { appearance = v }
             if let v = try? c.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) { hasSeenOnboarding = v }
         }
@@ -51,6 +53,8 @@ final class AppSettings {
     var trailsOn = true { didSet { save() } }
     /// Two players on one phone: a finger that stays in the other half is whistled (`CentreLineFouls`).
     var centreLineFouls = true { didSet { save() } }
+    /// Every match: a player who stays in their own penalty area too long shrinks (`GoalCamping`).
+    var goalCamping = true { didSet { save() } }
     var appearance = AppAppearance.dark { didSet { save() } }
     var hasSeenOnboarding = false { didSet { save() } }
 
@@ -92,6 +96,7 @@ final class AppSettings {
         hapticsOn = stored.hapticsOn
         trailsOn = stored.trailsOn
         centreLineFouls = stored.centreLineFouls
+        goalCamping = stored.goalCamping
         appearance = stored.appearance
         hasSeenOnboarding = stored.hasSeenOnboarding
         isLoading = false
@@ -109,6 +114,7 @@ final class AppSettings {
         stored.hapticsOn = hapticsOn
         stored.trailsOn = trailsOn
         stored.centreLineFouls = centreLineFouls
+        stored.goalCamping = goalCamping
         stored.appearance = appearance
         stored.hasSeenOnboarding = hasSeenOnboarding
         if let data = try? JSONEncoder().encode(stored) {

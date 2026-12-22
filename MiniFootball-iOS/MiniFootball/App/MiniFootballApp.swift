@@ -98,7 +98,8 @@ final class GameRouter {
         }
         let controller = MatchController(setup: setup, home: home, away: away,
                                          theme: theme, ballStyle: ball, trailsOn: settings.trailsOn,
-                                         centreLineFouls: settings.centreLineFouls)
+                                         centreLineFouls: settings.centreLineFouls,
+                                         goalCamping: settings.goalCamping)
         controller.onFinished = { [weak stats] home, away, homeWon in
             stats?.log(setup: setup, homeScore: home, awayScore: away, homeWon: homeWon)
         }
@@ -115,7 +116,8 @@ final class GameRouter {
         let controller = MatchController(setup: setup,
                                          home: host ? start.hostTeam : start.guestTeam,
                                          away: host ? start.guestTeam : start.hostTeam,
-                                         theme: start.theme, ballStyle: start.ball, trailsOn: settings.trailsOn)
+                                         theme: start.theme, ballStyle: start.ball, trailsOn: settings.trailsOn,
+                                         goalCamping: settings.goalCamping)
         controller.attach(link: link, role: host ? .host : .guest)
         controller.onFinished = { [weak stats] home, away, homeWon in
             stats?.log(setup: setup, homeScore: home, awayScore: away, homeWon: homeWon)
@@ -159,7 +161,8 @@ struct RootView: View {
 }
 
 /// Debug-only launch arguments for checking screens quickly (e.g. in the
-/// simulator): `-qaNoSplash`, `-qaScreen customize|settings|stats|setup|paywall`.
+/// simulator): `-qaNoSplash`, `-qaScreen customize|settings|stats|setup|paywall`
+/// (with `-qaTab pitch|ball` for Customize).
 enum QA {
     static var skipSplash: Bool {
         #if DEBUG

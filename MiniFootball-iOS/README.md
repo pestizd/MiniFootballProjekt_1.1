@@ -17,6 +17,12 @@ Each player takes one end of the phone and drags their player to knock the ball 
 - **Centre line fouls** for two players on one phone (Settings → Game feel, on by default): a finger that stays in
   the other player's half makes the centre line pulse, then is whistled for a foul, and its player is frozen for
   2 s (3 s, then 4 s for repeat fouls in the same match).
+- **No goal camping** (Settings → Game feel, on by default, every kind of match): a player whose centre stays in
+  their own penalty area is warned after 1.5 s (the box lights amber) and shrinks by 40% after 3 s (the box turns
+  red). Stepping out does not cancel it: the count holds for 1 s outside (every return starts that wait
+  again), then drains at half speed, so hopping in and out or hovering on the line still ends in a shrink. A shrunk
+  player grows back after 4 s out without a break. The
+  CPU knows the rule and guards from the edge of the box. In Nearby play the host runs the rule (protocol 3).
 - Stats, win streaks, rematch series, sounds, haptics, ball trails, 120 Hz on ProMotion
 
 ## Requirements

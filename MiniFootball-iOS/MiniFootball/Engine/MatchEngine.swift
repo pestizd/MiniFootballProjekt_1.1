@@ -186,18 +186,56 @@ final class MatchEngine {
 
     private func makePaddle(_ side: Side) -> Paddle {
         let r = paddleRadius
-        let bounds: Bounds
-        let home: Vec2
-        switch side {
-        case .bottom:
-            bounds = Bounds(minX: r, maxX: width - r, minY: r, maxY: height / 2 - r)
-            home = Vec2(width / 2, height * 0.16)
-        case .top:
-            bounds = Bounds(minX: r, maxX: width - r, minY: height / 2 + r, maxY: height - r)
-            home = Vec2(width / 2, height * 0.84)
-        }
+        let home = Vec2(width / 2, side == .bottom ? height * 0.16 : height * 0.84)
         return Paddle(side: side, position: home, target: home, radius: r,
-                      bounds: bounds, maxSpeed: config.humanPaddleSpeed * height, home: home)
+                      bounds: paddleBounds(side, radius: r), maxSpeed: config.humanPaddleSpeed * height, home: home)
+    }
+
+    /// Where the centre of a paddle of radius `r` may go: its own half, a radius clear of every edge.
+    private func paddleBounds(_ side: Side, radius r: Double) -> Bounds {
+        switch side {
+        case .bottom: Bounds(minX: r, maxX: width - r, minY: r, maxY: height / 2 - r)
+        case .top: Bounds(minX: r, maxX: width - r, minY: height / 2 + r, maxY: height - r)
+        }
+    }
+
+    /// Sets a paddle's size as a fraction of `paddleRadius` (the goal-area rule shrinks a player).
+    /// The bounds follow, so a smaller paddle still reaches the walls and the centre line; a paddle
+    /// that grows back next to a wall is eased off it.
+    func setPaddleScale(_ scale: Double, for side: Side) {
+        let i = side.rawValue
+        let r = paddleRadius * (scale.isFinite ? scale.clamped(0.3, 1) : 1)
+        guard abs(paddles[i].radius - r) > 1e-9 else { return }
+        let bounds = paddleBounds(side, radius: r)
+        paddles[i].radius = r
+        paddles[i].bounds = bounds
+        paddles[i].position = bounds.clamp(paddles[i].position)
+        paddles[i].target = bounds.clamp(paddles[i].target)
+        frameEnd[i] = bounds.clamp(frameEnd[i])
+    }
+
+    // MARK: - Penalty areas
+
+    /// The penalty area drawn in front of each goal (`TextureFactory` draws it from the same numbers):
+    /// this share of the pitch height deep, and this many goal widths wide, but at most this share
+    /// of the pitch width.
+    static let penaltyAreaDepth = 0.13
+    static let penaltyAreaGoalWidths = 2.1
+    static let penaltyAreaMaxWidth = 0.72
+
+    /// The penalty area in front of the goal `side` defends, in engine units.
+    func penaltyArea(of side: Side) -> Bounds {
+        let halfWidth = min(width * Self.penaltyAreaMaxWidth, goalWidth * Self.penaltyAreaGoalWidths) / 2
+        let depth = height * Self.penaltyAreaDepth
+        return Bounds(minX: width / 2 - halfWidth, maxX: width / 2 + halfWidth,
+                      minY: side == .bottom ? 0 : height - depth, maxY: side == .bottom ? depth : height)
+    }
+
+    /// The paddle of `side` stands in its own penalty area: its centre is inside the box.
+    func isInOwnPenaltyArea(_ side: Side) -> Bool {
+        let p = paddles[side.rawValue].position
+        let area = penaltyArea(of: side)
+        return p.x > area.minX && p.x < area.maxX && p.y > area.minY && p.y < area.maxY
     }
 
     private func makeBall(at position: Vec2, velocity: Vec2 = .zero) -> Ball {

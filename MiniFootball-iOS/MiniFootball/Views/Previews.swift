@@ -122,7 +122,8 @@ struct MatchPreview: View {
                 PitchAnimationOverlay(theme: theme)
                 PaddleView(team: away, size: w * 0.2, rotated: true)
                     .position(x: w * 0.5, y: h * 0.2)
-                BallView(style: ball, accent: theme.palette.accent, size: w * 0.1, spinning: true)
+                // Still: a ball turning on its own in the preview looked like a glitch.
+                BallView(style: ball, accent: theme.palette.accent, size: w * 0.1)
                     .position(x: w * 0.58, y: h * 0.46)
                 PaddleView(team: home, size: w * 0.2)
                     .position(x: w * 0.44, y: h * 0.78)

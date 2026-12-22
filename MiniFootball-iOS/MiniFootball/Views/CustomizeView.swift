@@ -17,7 +17,14 @@ struct CustomizeView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(PremiumStore.self) private var premium
     @Environment(GameRouter.self) private var router
-    @State private var tab: Tab = .teams
+    /// `-qaTab pitch|ball` (debug builds): opens on that tab, for store screenshots.
+    @State private var tab: Tab = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-qaTab"), i + 1 < args.count, let t = Tab(rawValue: args[i + 1]) { return t }
+        #endif
+        return .teams
+    }()
 
     var body: some View {
         @Bindable var settings = settings

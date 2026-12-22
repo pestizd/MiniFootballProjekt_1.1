@@ -402,6 +402,9 @@ struct MatchHUD: View {
 
             foulLayer
                 .allowsHitTesting(false)
+
+            campLayer
+                .allowsHitTesting(false)
         }
         .frame(width: fullSize.width, height: fullSize.height)
         // Model changes come from the game loop, outside `withAnimation`, so
@@ -410,6 +413,7 @@ struct MatchHUD: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: controller.coinToss)
         .animation(.spring(response: 0.4, dampingFraction: 0.75), value: controller.banner)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: controller.foulNotice)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: controller.campNotice)
         .animation(.easeInOut(duration: 0.3), value: controller.linkQuality)
         .foregroundStyle(.white)
     }
@@ -534,6 +538,71 @@ struct MatchHUD: View {
             .id(notice.serial)
             .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
+    }
+
+    /// The goal-area rule shrank a player: one small pill in that player's half, between the centre
+    /// line and the lit penalty area, facing whoever plays that end on this phone.
+    @ViewBuilder
+    private var campLayer: some View {
+        if let notice = controller.campNotice {
+            let side = notice.side
+            let toSide: CGFloat = side == .bottom ? 1 : -1
+            let half = (fieldBottom - fieldTop) / 2
+            let width = max(fullSize.width - 2 * (PitchLayout.sideMargin + 68), 180)
+            CampBanner(name: controller.displayName(side), team: controller.team(side), glass: glass)
+                .frame(maxWidth: width)
+                .rotationEffect(.degrees(side == .top && isTwoPlayer ? 180 : 0))
+                .position(x: fullSize.width / 2, y: midY + toSide * half * 0.5)
+                .id(notice.serial)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+        }
+    }
+}
+
+/// The goal-area rule shrank a player: a small pill in the foul banner's style.
+struct CampBanner: View {
+    let name: String
+    let team: TeamStyle
+    /// false = flat fill and no glow (LOW tier).
+    var glass = true
+
+    private static let red = Color(red: 1, green: 0.23, blue: 0.19)
+
+    var body: some View {
+        Group {
+            if glass {
+                content
+                    .liquidGlass(tint: Self.red.opacity(0.7))
+            } else {
+                content
+                    .background(Self.red.opacity(0.85), in: Capsule())
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) stayed in the penalty area too long and shrank. Step out to grow back.")
+    }
+
+    private var content: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 12, weight: .heavy))
+                .frame(width: 24, height: 24)
+                .background(team.primary.color, in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1.2))
+            VStack(alignment: .leading, spacing: 0) {
+                Text("SHRUNK")
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .fixedSize()
+                Text("\(name): too long in the box")
+                    .font(.caption.weight(.semibold))
+                    .opacity(0.9)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
     }
 }
 

@@ -393,6 +393,8 @@ extension MatchController {
                 net.eventLog.append((NetEventRecord(id: net.nextEventID, event: event), net.hostTick))
                 net.nextEventID &+= 1
             }
+            // The host judges both players; the snapshots carry the verdict to the other phone.
+            if campingActive { stepCamping(engine) }
         }
 
         // H3: every event rides in the snapshots for half a second.
@@ -447,6 +449,13 @@ extension MatchController {
         // A jammed ball (or the travel limit) kept the paddle off the spot the other phone reported.
         net.outSnapshot.guestYielded = net.guestSample.valid
             && (guest.position - guest.bounds.clamp(net.guestSample.position)).lengthSquared > 1
+        // The goal-area rule (with the rule off: full size, nothing lit).
+        net.outSnapshot.hostScale = Float(camping.scale(.bottom))
+        net.outSnapshot.guestScale = Float(camping.scale(.top))
+        net.outSnapshot.hostCampWarning = camping.isWarning(.bottom)
+        net.outSnapshot.hostShrunk = camping.isShrunk(.bottom)
+        net.outSnapshot.guestCampWarning = camping.isWarning(.top)
+        net.outSnapshot.guestShrunk = camping.isShrunk(.top)
 
         net.outSnapshot.balls.removeAll(keepingCapacity: true)
         for ball in engine.balls where net.outSnapshot.balls.count < NearbyLoopState.maxBalls {
@@ -627,6 +636,10 @@ extension MatchController {
         engine.applyAuthoritative(balls: net.scratchBalls, phase: phase, scores: net.scratchScores,
                                   timeRemaining: s.clock.map { Double($0) }, isGoldenGoal: s.golden,
                                   elapsed: Double(s.hostTick) * Self.tickDt)
+        // The goal-area rule as the host judges it, before the replay below: its sizes are part of
+        // the state the own paddle is replayed on.
+        adoptCamping(bottom: (s.guestCampWarning, s.guestShrunk, Double(s.guestScale)),
+                     top: (s.hostCampWarning, s.hostShrunk, Double(s.hostScale)), engine)
 
         // R3: what happened on the host. The scores are in place already, so the goal banner copies
         // the right numbers.

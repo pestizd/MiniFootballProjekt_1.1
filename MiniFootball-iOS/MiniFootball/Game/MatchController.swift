@@ -24,6 +24,13 @@ final class MatchController: Identifiable {
         let serial: Int
     }
 
+    /// A player shrunk by the goal-area rule, as the HUD shows it (its own slot, like `FoulNotice`).
+    struct CampNotice: Equatable {
+        let side: Side
+        /// Tells two shrinks of the same side apart.
+        let serial: Int
+    }
+
     let setup: MatchSetup
     let home: TeamStyle
     let away: TeamStyle
@@ -32,6 +39,8 @@ final class MatchController: Identifiable {
     let trailsOn: Bool
     /// The "Centre line fouls" setting, as it was when the match was made.
     let centreLineFouls: Bool
+    /// The "Goal camping" setting, as it was when the match was made. In a Nearby match the host's counts.
+    let goalCamping: Bool
 
     private(set) var homeScore = 0
     private(set) var awayScore = 0
@@ -44,6 +53,8 @@ final class MatchController: Identifiable {
     private(set) var banner: Banner = .none
     /// Two players on one phone: the foul that was just whistled (nil most of the time).
     private(set) var foulNotice: FoulNotice?
+    /// The player the goal-area rule just shrank (nil most of the time).
+    private(set) var campNotice: CampNotice?
     private(set) var winner: Side?
     private(set) var seriesHome = 0
     private(set) var seriesAway = 0
@@ -131,6 +142,20 @@ final class MatchController: Identifiable {
     @ObservationIgnored private var foulDemoClock: Double = 0
     #endif
 
+    // MARK: Goal-area rule (every kind of match)
+    /// The rule shows in this match. Not observed: for the frame loop. On the joining phone of a
+    /// Nearby match it is always on: that phone only shows what the host's rule decides.
+    @ObservationIgnored private(set) var campingActive = false
+    /// Counts, warnings and sizes. Not observed: the scene reads it every frame.
+    @ObservationIgnored private(set) var camping = GoalCamping()
+    /// Ticks of the rule in this match: the clock of the warning haptic's rate limit.
+    @ObservationIgnored private var campTicks = 0
+    /// `campTicks` at each side's last warning haptic (index = `Side.rawValue`).
+    @ObservationIgnored private var lastCampHaptic = [Int.min / 2, Int.min / 2]
+    /// The least time between two goal-area warning haptics for the same side, in ticks (0.75 s).
+    private static let campHapticGap = 90
+    @ObservationIgnored private var campNoticeSerial = 0
+
     @ObservationIgnored private(set) var engine: MatchEngine?
     @ObservationIgnored private(set) var ai: AIController?
     #if DEBUG
@@ -147,7 +172,7 @@ final class MatchController: Identifiable {
     var isFinished: Bool { winner != nil }
 
     init(setup: MatchSetup, home: TeamStyle, away: TeamStyle, theme: PitchTheme, ballStyle: BallStyle, trailsOn: Bool,
-         centreLineFouls: Bool = true) {
+         centreLineFouls: Bool = true, goalCamping: Bool = true) {
         self.setup = setup
         self.home = home
         self.away = away
@@ -155,6 +180,7 @@ final class MatchController: Identifiable {
         self.ballStyle = ballStyle
         self.trailsOn = trailsOn
         self.centreLineFouls = centreLineFouls
+        self.goalCamping = goalCamping
     }
 
     func team(_ side: Side) -> TeamStyle { side == .bottom ? home : away }
@@ -244,6 +270,13 @@ final class MatchController: Identifiable {
         #if DEBUG
         foulDemoClock = 0
         #endif
+        campingActive = goalCamping || nearbyRole == .guest
+        camping.reset()
+        campNotice = nil
+        campTicks = 0
+        lastCampHaptic = [Int.min / 2, Int.min / 2]
+        engine?.setPaddleScale(1, for: .bottom)
+        engine?.setPaddleScale(1, for: .top)
         matchNumber += 1
         matchSerial = matchNumber
     }
@@ -288,6 +321,7 @@ final class MatchController: Identifiable {
                 #endif
                 frameEvents.append(contentsOf: engine.step(Self.tickDt))
                 if foulsActive { stepFouls(engine) }
+                if campingActive { stepCamping(engine) }
             }
             for event in frameEvents { handle(event) }
         case .host:
@@ -373,6 +407,7 @@ final class MatchController: Identifiable {
             winner = side
             banner = .none
             foulNotice = nil
+            campNotice = nil
             if side == .bottom { seriesHome += 1 } else { seriesAway += 1 }
             let homeWon = side == .bottom
             if !isSharedScreen {
@@ -456,6 +491,74 @@ final class MatchController: Identifiable {
                 if changes.contains(.freezeEnded(side)) { print("FOULDEMO freeze ended \(side)") }
             }
             #endif
+        }
+    }
+
+    // MARK: - Goal-area rule
+
+    /// The side's player is steered from this phone: by a finger here, not by the computer or the
+    /// other phone. Only those players get the rule's haptics.
+    private func isPlayedHere(_ side: Side) -> Bool {
+        side == .bottom || isSharedScreen
+    }
+
+    /// One simulation tick of the goal-area rule (local, CPU and the host of a Nearby match): counts,
+    /// then hands the sizes to the engine and the counts to the computer players.
+    func stepCamping(_ engine: MatchEngine) {
+        campTicks += 1
+        let changes = camping.step(dt: Self.tickDt,
+                                   bottomInArea: engine.isInOwnPenaltyArea(.bottom),
+                                   topInArea: engine.isInOwnPenaltyArea(.top),
+                                   live: engine.phase == .playing)
+        engine.setPaddleScale(camping.scale(.bottom), for: .bottom)
+        engine.setPaddleScale(camping.scale(.top), for: .top)
+        if let ai { ai.campPressure = camping.pressure(ai.side) }
+        #if DEBUG
+        if let qaBot { qaBot.campPressure = camping.pressure(qaBot.side) }
+        #endif
+        if !changes.isEmpty { applyCamping(changes) }
+    }
+
+    /// The joining phone of a Nearby match: the host's verdict, already in this phone's sides.
+    func adoptCamping(bottom: (warning: Bool, shrunk: Bool, scale: Double),
+                      top: (warning: Bool, shrunk: Bool, scale: Double), _ engine: MatchEngine) {
+        campTicks += 1
+        var changes = camping.adopt(.bottom, warning: bottom.warning, shrunk: bottom.shrunk, scale: bottom.scale)
+        changes.formUnion(camping.adopt(.top, warning: top.warning, shrunk: top.shrunk, scale: top.scale))
+        engine.setPaddleScale(camping.scale(.bottom), for: .bottom)
+        engine.setPaddleScale(camping.scale(.top), for: .top)
+        if !changes.isEmpty { applyCamping(changes) }
+    }
+
+    /// The whistle and the HUD notice for a shrink, a light tap for a warning (own players only).
+    private func applyCamping(_ changes: GoalCamping.Changes) {
+        for side in Side.allCases {
+            if changes.contains(.shrunk(side)) {
+                SoundManager.shared.play(.foul, volume: 0.55)
+                if isPlayedHere(side) { Haptics.shared.foul() }
+                showCampNotice(side)
+            } else if changes.contains(.warning(side)), camping.isWarning(side), isPlayedHere(side),
+                      campTicks - lastCampHaptic[side.rawValue] >= Self.campHapticGap {
+                lastCampHaptic[side.rawValue] = campTicks
+                Haptics.shared.lineWarning()
+            }
+            // Back to full size during play (not the quiet regrowth at a goal or the final whistle).
+            if changes.contains(.regrown(side)), isPlayedHere(side), engine?.phase == .playing {
+                Haptics.shared.tick()
+            }
+        }
+    }
+
+    /// Shows the shrink in the HUD for a moment. The lit penalty area and the smaller player carry
+    /// the state after that.
+    private func showCampNotice(_ side: Side) {
+        campNoticeSerial += 1
+        let notice = CampNotice(side: side, serial: campNoticeSerial)
+        campNotice = notice
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard let self, self.campNotice == notice else { return }
+            self.campNotice = nil
         }
     }
 

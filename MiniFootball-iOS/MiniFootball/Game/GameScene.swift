@@ -79,6 +79,18 @@ final class GameScene: SKScene {
     private var shownSegments = [0, 0]
     private var shownFouls = [0, 0]
     private static let freezeSegmentCount = 24
+
+    // Goal-area rule (`controller.campingActive`). Index = `Side.rawValue`.
+    /// The node inside each player's root that carries its size. The root keeps the hit pulse and
+    /// the sprite the press, so the three scales multiply instead of fighting.
+    private var paddleBodies: [SKNode?] = [nil, nil]
+    /// Each side's own penalty area, lit while the rule warns (amber, pulsing) or its player is shrunk (red).
+    private var areaNodes: [SKNode?] = [nil, nil]
+    private enum AreaCue { case none, warning, shrunk }
+    /// What is on screen, so the frame loop only touches nodes when something changed.
+    private var shownAreaCue: [AreaCue] = [.none, .none]
+    private var shownShrinks = [0, 0]
+    private var shownPaddleScale: [CGFloat] = [1, 1]
     private static let warningColor = UIColor(red: 1, green: 0.76, blue: 0.03, alpha: 1)
     private static let foulColor = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
     private static let foulLight = SIMD3<Float>(1, 0.23, 0.19)
@@ -330,6 +342,8 @@ final class GameScene: SKScene {
         world.removeAllChildren()
         paddleNodes = [nil, nil]
         paddleSprites = [nil, nil]
+        paddleBodies = [nil, nil]
+        areaNodes = [nil, nil]
         ballNodes = [:]
         ringPool = []
         confettiPool = []
@@ -402,13 +416,19 @@ final class GameScene: SKScene {
 
             let root = SKNode()
             root.zPosition = 40
+            // Everything that shrinks with the player (goal-area rule) hangs from the body.
+            let body = SKNode()
+            let scale = CGFloat(engine.paddle(side).radius / max(engine.paddleRadius, 1e-6))
+            body.setScale(scale)
+            shownPaddleScale[side.rawValue] = scale
+            root.addChild(body)
 
             if profile.spriteShadows {
                 let shadow = SKSpriteNode(texture: shadowTexture)
                 shadow.size = CGSize(width: paddleDiameter * 1.25, height: paddleDiameter * 1.25)
                 shadow.position = CGPoint(x: 3, y: -5)
                 shadow.zPosition = -2
-                root.addChild(shadow)
+                body.addChild(shadow)
             }
 
             if palette.glow && profile.glowSprites {
@@ -419,7 +439,7 @@ final class GameScene: SKScene {
                 glow.blendMode = .add
                 glow.alpha = 0.55
                 glow.zPosition = -1
-                root.addChild(glow)
+                body.addChild(glow)
                 paddleGlows[side.rawValue] = glow
             }
 
@@ -430,13 +450,15 @@ final class GameScene: SKScene {
             sprite.size = CGSize(width: paddleDiameter, height: paddleDiameter)
             if side == .top { sprite.zRotation = .pi }
             if touchOwners[side] != nil { sprite.setScale(1.08) }
-            root.addChild(sprite)
+            body.addChild(sprite)
 
             world.addChild(root)
             paddleNodes[side.rawValue] = root
             paddleSprites[side.rawValue] = sprite
+            paddleBodies[side.rawValue] = body
         }
         if controller.foulsActive { buildFoulNodes(paddleDiameter: paddleDiameter) }
+        if controller.campingActive { buildAreaNodes(engine) }
 
         // Ball texture.
         let ballStyle = controller.ballStyle
@@ -547,7 +569,8 @@ final class GameScene: SKScene {
                 ring.addChild(segment)
                 segments.append(segment)
             }
-            paddleNodes[i]?.addChild(ring)
+            // On the body: a shrunk player's ring stays snug around it.
+            (paddleBodies[i] ?? paddleNodes[i])?.addChild(ring)
             freezeRings[i] = ring
             freezeSegments[i] = segments
 
@@ -614,6 +637,77 @@ final class GameScene: SKScene {
                     if profile.postFX { fx.addShockwave(at: paddle.position, strength: 0.4, color: Self.foulLight) }
                 }
                 shownFouls[i] = whistled
+            }
+        }
+    }
+
+    /// The goal-area rule: a highlight over each side's own penalty area (a faint fill and its three
+    /// lines on the pitch), hidden until `syncAreaVisuals()` needs it. Flat sprites only.
+    private func buildAreaNodes(_ engine: MatchEngine) {
+        let flat = profile.quality == .low
+        for side in Self.sides {
+            let i = side.rawValue
+            let area = engine.penaltyArea(of: side)
+            let low = scenePoint(Vec2(area.minX, area.minY))
+            let high = scenePoint(Vec2(area.maxX, area.maxY))
+            let rect = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+            let node = SKNode()
+            node.zPosition = 5
+            node.isHidden = true
+
+            let fill = SKSpriteNode(color: Self.warningColor, size: rect.size)
+            fill.position = CGPoint(x: rect.midX, y: rect.midY)
+            fill.alpha = flat ? 0.14 : 0.18
+            node.addChild(fill)
+            // The front line, then the two side lines (the fourth side is the goal line).
+            let t: CGFloat = 4
+            let frontY = side == .bottom ? rect.maxY : rect.minY
+            let lines = [
+                (CGPoint(x: rect.midX, y: frontY), CGSize(width: rect.width + t, height: t)),
+                (CGPoint(x: rect.minX, y: rect.midY), CGSize(width: t, height: rect.height)),
+                (CGPoint(x: rect.maxX, y: rect.midY), CGSize(width: t, height: rect.height)),
+            ]
+            for (position, size) in lines {
+                let line = SKSpriteNode(color: Self.warningColor, size: size)
+                line.position = position
+                line.zPosition = 0.1
+                node.addChild(line)
+            }
+            world.addChild(node)
+            areaNodes[i] = node
+            // Nothing is shown yet; a shrink from before a rebuild is not played again.
+            shownAreaCue[i] = .none
+            shownShrinks[i] = controller.camping.shrinkCount(side)
+        }
+    }
+
+    /// Brings the penalty-area highlights in line with the goal-area rule. Called every frame; it
+    /// only touches a node when something changed.
+    private func syncAreaVisuals() {
+        let camping = controller.camping
+        var matchOver = false
+        if case .finished? = controller.engine?.phase { matchOver = true }
+        for i in 0..<2 {
+            let side = Self.sides[i]
+            let cue: AreaCue = matchOver ? .none : camping.isShrunk(side) ? .shrunk : camping.isWarning(side) ? .warning : .none
+            if cue != shownAreaCue[i] {
+                shownAreaCue[i] = cue
+                if let node = areaNodes[i] {
+                    let color = cue == .shrunk ? Self.foulColor : Self.warningColor
+                    for case let sprite as SKSpriteNode in node.children { sprite.color = color }
+                    node.removeAllActions()
+                    node.alpha = 1
+                    node.isHidden = cue == .none
+                    if cue == .warning && !reduceMotion { node.run(warningPulse) }
+                }
+            }
+            let shrinks = camping.shrinkCount(side)
+            if shrinks != shownShrinks[i] {
+                if shrinks > shownShrinks[i], let paddle = paddleNodes[i] {
+                    ring(at: paddle.position, color: Self.foulColor, strength: 0.7)
+                    if profile.postFX { fx.addShockwave(at: paddle.position, strength: 0.35, color: Self.foulLight) }
+                }
+                shownShrinks[i] = shrinks
             }
         }
     }
@@ -739,10 +833,10 @@ final class GameScene: SKScene {
         fx.cameraOffset = SIMD2<Float>(Float(cameraNode.position.x - size.width / 2),
                                        Float(cameraNode.position.y - size.height / 2))
         // The post chain shades a disc of the radius the paddle is drawn with: the hit pulse scales
-        // the root, the press scales the sprite. The renderer multiplies by (1 + 0.08 * press) again,
+        // the root, the goal-area rule the body, the press the sprite. The renderer multiplies by (1 + 0.08 * press) again,
         // hence the division; with a smaller disc the enlarged rim would be shaded as pitch.
         for i in 0..<2 {
-            let drawn = Float((paddleNodes[i]?.xScale ?? 1) * (paddleSprites[i]?.xScale ?? 1))
+            let drawn = Float((paddleNodes[i]?.xScale ?? 1) * (paddleBodies[i]?.xScale ?? 1) * (paddleSprites[i]?.xScale ?? 1))
             fx.paddles[i].radius = paddleRadius * drawn / (1 + 0.08 * min(max(fx.paddles[i].press, 0), 1))
         }
     }
@@ -755,6 +849,12 @@ final class GameScene: SKScene {
             let side = Self.sides[i]
             let p = scenePoint(controller.renderPosition(of: side))
             paddleNodes[i]?.position = p
+            // The size the engine plays with (goal-area rule).
+            let scale = CGFloat(engine.paddle(side).radius / max(engine.paddleRadius, 1e-6))
+            if abs(scale - shownPaddleScale[i]) > 0.0005 {
+                shownPaddleScale[i] = scale
+                paddleBodies[i]?.setScale(scale)
+            }
             fx.paddles[i].center = SIMD2<Float>(Float(p.x), Float(p.y))
             fx.paddles[i].press = touchOwners[side] != nil ? 1 : 0
             // A frozen player (centre-line foul) hardly lights the pitch around it.
@@ -763,6 +863,7 @@ final class GameScene: SKScene {
         // After `press`: the paddle radius depends on it.
         refreshFXAfterActions()
         if controller.foulsActive { syncFoulVisuals() }
+        if controller.campingActive { syncAreaVisuals() }
 
         seenBalls.removeAll(keepingCapacity: true)
         let trailThreshold = engine.config.maxBallSpeed * engine.height
